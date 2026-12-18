@@ -63,3 +63,40 @@ button.onclick = async () => {
 };
 
 
+
+const downloadPanel = document.createElement("section");
+
+downloadPanel.innerHTML = `
+    <h3>Download MP3</h3>
+
+    <label for="mp3Quality">Audio Quality</label>
+
+    <select id="mp3Quality">
+        <option value="original">Original</option>
+        <option value="192">192 kbps</option>
+        <option value="256">256 kbps</option>
+        <option value="320">320 kbps</option>
+    </select>
+
+    <button id="downloadDemo" class="download-button">
+        Test MP3 Download
+    </button>
+
+    <p id="downloadStatus">
+        Test track: SoundHelix - Song 1
+    </p>
+`;
+
+document.querySelector("main").appendChild(downloadPanel);
+
+document.querySelector("#downloadDemo").onclick = () => {
+    const quality = document.querySelector("#mp3Quality").value;
+
+    document.querySelector("#downloadStatus").textContent =
+        "Preparing test file...";
+
+    window.location.href =
+        "/api/download/demo?quality=" +
+        encodeURIComponent(quality);
+};
+

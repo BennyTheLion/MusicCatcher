@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import os
 import tempfile
 import json
@@ -121,6 +121,38 @@ async def identify(audio: UploadFile = File(...)):
         await audio.close()
 
 
+import shutil
+from typing import Literal
+
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
+
+from app.services.downloader import prepare_demo_mp3
+
+
+@app.get("/api/download/demo")
+def download_demo(
+    quality: Literal["original", "192", "256", "320"] = "original"
+):
+    try:
+        folder, path = prepare_demo_mp3(quality)
+
+        return FileResponse(
+            path,
+            media_type="audio/mpeg",
+            filename="SoundHelix - Song 1.mp3",
+            background=BackgroundTask(
+                shutil.rmtree,
+                folder,
+                ignore_errors=True
+            )
+        )
+
+    except Exception as exc:
+        print(f"Download error: {exc}")
+        raise HTTPException(502, "Audio download failed")
+
+
 app.mount(
     '/',
     StaticFiles(
@@ -129,3 +161,4 @@ app.mount(
     ),
     name='web'
 )
+

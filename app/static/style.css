@@ -1,1 +1,26 @@
 *{box-sizing:border-box}body{margin:0;background:#10141e;color:#f4f5fa;font:17px system-ui;min-height:100vh;display:grid;place-items:center}main{width:min(92%,420px);text-align:center;padding:30px}p{color:#b5bed1}button{width:160px;height:160px;border:0;border-radius:50%;background:#5549df;color:white;font:600 18px system-ui;cursor:pointer;margin:25px 0}button:disabled{opacity:.65;cursor:wait}section{background:#202738;padding:16px;border-radius:16px}h2{overflow-wrap:anywhere}
+
+#mp3Quality {
+    width: 100%;
+    padding: 12px;
+    margin-top: 12px;
+    background: #343c50;
+    color: white;
+    border: 1px solid #555;
+    border-radius: 8px;
+    font-size: 16px;
+}
+
+button.download-button {
+    width: 100%;
+    height: auto;
+    padding: 16px;
+    border-radius: 10px;
+    margin: 16px 0 0;
+    background: #16a34a;
+}
+
+section {
+    margin-top: 16px;
+}
+
