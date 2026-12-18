@@ -1,8 +1,12 @@
-﻿const button = document.querySelector('#record');
+const button = document.querySelector('#record');
 const status = document.querySelector('#status');
 const result = document.querySelector('#result');
 button.onclick = async () => {
   button.disabled = true; result.hidden = true;
+    ++searchSequence;
+    document.querySelector("#musicSources").replaceChildren();
+    document.querySelector("#musicSearchStatus").textContent =
+        "Waiting for recognition";
   let stream, timer;
   try {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('Microphone requires localhost or HTTPS and a supported browser.');
@@ -102,17 +106,46 @@ document.querySelector("#downloadDemo").onclick = () => {
 
 
 
-async function searchRecognizedTrack(track) {
 
-    let panel = document.querySelector("#musicSources");
+const musicSearchPanel = document.createElement("section");
 
-    if (!panel) {
-        panel = document.createElement("div");
-        panel.id = "musicSources";
-        document.querySelector("#result").appendChild(panel);
-    }
+musicSearchPanel.innerHTML = `
+    <h3>Music Search</h3>
+    <p id="musicSearchStatus">Waiting for recognition</p>
+    <div id="musicSources"></div>
 
-    panel.textContent = "Searching for downloadable music...";
+    <button
+        id="testJamendo"
+        class="download-button"
+        type="button">
+        Test Jamendo Search
+    </button>
+`;
+
+document.querySelector("main").appendChild(musicSearchPanel);
+
+document.querySelector("#testJamendo").onclick = async () => {
+    await searchRecognizedTrack({
+        artist: "TriFace",
+        title: "Apologies"
+    }, true);
+};
+
+let searchSequence = 0;
+
+async function searchRecognizedTrack(track, isTest = false) {
+
+    const requestId = ++searchSequence;
+    const panel = document.querySelector("#musicSources");
+    const info = document.querySelector("#musicSearchStatus");
+
+    panel.replaceChildren();
+
+    const prefix = isTest ? "Test: " : "";
+
+    info.textContent =
+        prefix + "Searching for " +
+        track.artist + " - " + track.title;
 
     try {
         const params = new URLSearchParams({
@@ -120,40 +153,66 @@ async function searchRecognizedTrack(track) {
             title: track.title || ""
         });
 
-        const response = await fetch("/api/search?" + params);
+        const response = await fetch(
+            "/api/search?" + params.toString(),
+            {cache: "no-store"}
+        );
+
         const data = await response.json();
 
-        if (!response.ok) {
-            throw new Error("Music search failed");
+        if (requestId !== searchSequence) {
+            return;
         }
 
-        panel.replaceChildren();
+        console.log("Search response:", data);
+
+        if (!response.ok) {
+            throw new Error(data.detail || "Search failed");
+        }
 
         if (data.status === "provider_not_configured") {
-            panel.textContent = "Search provider not configured.";
-        } else if (!data.sources.length) {
-            panel.textContent = "No authorized download source found.";
+            info.textContent = "Jamendo Client ID not configured.";
+            return;
         }
+
+        if (!data.sources || data.sources.length === 0) {
+            info.textContent = "No authorized download source found.";
+            return;
+        }
+
+        info.textContent =
+            prefix + "Found " + data.sources.length + " source(s)";
 
         for (const source of data.sources) {
 
-            const link = document.createElement("a");
+            const title = document.createElement("p");
 
-            link.href = source.url;
-            link.textContent = "Download MP3 - " + source.provider;
-            link.style.display = "block";
-            link.style.padding = "14px";
-            link.style.marginTop = "10px";
-            link.style.background = "#16a34a";
-            link.style.color = "white";
-            link.style.borderRadius = "8px";
-            link.rel = "noreferrer";
+            title.textContent =
+                source.artist + " - " + source.title;
 
-            panel.appendChild(link);
+            panel.appendChild(title);
+
+            const downloadButton = document.createElement("button");
+
+            downloadButton.type = "button";
+            downloadButton.className = "download-button";
+
+            downloadButton.textContent =
+                "Download MP3 - " + source.provider;
+
+            downloadButton.onclick = () => {
+                window.location.assign(source.url);
+            };
+
+            panel.appendChild(downloadButton);
         }
 
     } catch (error) {
-        panel.textContent = error.message;
+
+        if (requestId === searchSequence) {
+            info.textContent = "Search error: " + error.message;
+        }
+
+        console.error("Music search error:", error);
     }
 }
-
