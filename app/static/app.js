@@ -141,6 +141,10 @@ async function searchRecognizedTrack(track, isTest = false) {
 
     panel.replaceChildren();
 
+    const alternatives = isTest
+        ? null
+        : renderAlternativeSources(panel, track);
+
     const prefix = isTest ? "Test: " : "";
 
     info.textContent =
@@ -190,7 +194,7 @@ async function searchRecognizedTrack(track, isTest = false) {
             title.textContent =
                 source.artist + " - " + source.title;
 
-            panel.appendChild(title);
+            panel.insertBefore(title, alternatives);
 
             const downloadButton = document.createElement("button");
 
@@ -204,7 +208,7 @@ async function searchRecognizedTrack(track, isTest = false) {
                 window.location.assign(source.url);
             };
 
-            panel.appendChild(downloadButton);
+            panel.insertBefore(downloadButton, alternatives);
         }
 
     } catch (error) {
@@ -225,4 +229,88 @@ const diagnosticsEnabled =
 if (!diagnosticsEnabled) {
     downloadPanel.style.display = "none";
     document.querySelector("#testJamendo").style.display = "none";
+}
+
+
+function renderAlternativeSources(panel, track) {
+
+    const section = document.createElement("div");
+    section.className = "alternative-sources";
+
+    const heading = document.createElement("h3");
+    heading.textContent = "Alternative Music Sources";
+
+    section.appendChild(heading);
+
+    const trackName = `${track.artist} - ${track.title}`;
+    const query = encodeURIComponent(
+        `${track.artist} ${track.title}`
+    );
+
+    const providers = [
+        {
+            name: "Bandcamp",
+            description: "Free or purchased music files",
+            url: "https://bandcamp.com/search?q=" + query
+        },
+        {
+            name: "Beatport",
+            description: "Purchase high-quality music",
+            url: "https://www.beatport.com/search?q=" + query
+        },
+        {
+            name: "SoundCloud",
+            description: "Listen or find artist-enabled downloads",
+            url: "https://soundcloud.com/search/sounds?q=" + query
+        },
+        {
+            name: "Ektoplazm",
+            description: "Search free psytrance releases",
+            url: "https://www.google.com/search?q=" +
+                encodeURIComponent("site:ektoplazm.com " + trackName)
+        },
+        {
+            name: "YouTube",
+            description: "Find the matching music video",
+            url: "https://www.youtube.com/results?search_query=" + query
+        }
+    ];
+
+    for (const provider of providers) {
+
+        const link = document.createElement("a");
+        link.className = "provider-link";
+        link.href = provider.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+
+        const name = document.createElement("strong");
+        name.textContent = provider.name;
+
+        const description = document.createElement("small");
+        description.textContent = provider.description;
+
+        link.append(name, description);
+        section.appendChild(link);
+    }
+
+    const copyButton = document.createElement("button");
+
+    copyButton.type = "button";
+    copyButton.className = "download-button";
+    copyButton.textContent = "Copy Artist and Track";
+
+    copyButton.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(trackName);
+            copyButton.textContent = "Copied!";
+        } catch {
+            copyButton.textContent = "Unable to copy";
+        }
+    };
+
+    section.appendChild(copyButton);
+    panel.appendChild(section);
+
+    return section;
 }

@@ -24,3 +24,30 @@ section {
     margin-top: 16px;
 }
 
+
+.alternative-sources {
+    margin-top: 24px;
+    border-top: 1px solid #454b5c;
+    padding-top: 16px;
+}
+
+.provider-link {
+    display: block;
+    background: #343c50;
+    color: #ffffff;
+    text-decoration: none;
+    padding: 14px;
+    margin: 10px 0;
+    border-radius: 10px;
+    text-align: left;
+}
+
+.provider-link strong,
+.provider-link small {
+    display: block;
+}
+
+.provider-link small {
+    color: #b5bed1;
+    margin-top: 6px;
+}
