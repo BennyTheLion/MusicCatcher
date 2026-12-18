@@ -1,4 +1,4 @@
-﻿import os
+import os
 from urllib.parse import urlparse
 import requests
 
@@ -7,7 +7,7 @@ def normalize(value):
     return " ".join(str(value or "").casefold().split())
 
 
-def find_sources(artist, title):
+def find_jamendo_sources(artist, title):
 
     if (
         normalize(artist) == "soundhelix"
@@ -87,4 +87,48 @@ def find_sources(artist, title):
     return {
         "status": "ok",
         "sources": sources
+    }
+
+from app.services.audius import find_audius_sources
+
+
+def find_sources(artist, title):
+    sources = []
+    errors = []
+    available = False
+
+    try:
+        result = find_jamendo_sources(artist, title)
+
+        if result.get("status") == "ok":
+            available = True
+            sources.extend(result.get("sources") or [])
+        else:
+            errors.append("Jamendo")
+
+        if (
+            normalize(artist) == "soundhelix"
+            and normalize(title) == "song 1"
+        ):
+            return result
+
+    except Exception as exc:
+        errors.append("Jamendo")
+        print("Jamendo search error:", type(exc).__name__)
+
+    try:
+        sources.extend(find_audius_sources(artist, title))
+        available = True
+
+    except Exception as exc:
+        errors.append("Audius")
+        print("Audius search error:", type(exc).__name__)
+
+    if not available:
+        raise RuntimeError("No search providers available")
+
+    return {
+        "status": "ok",
+        "sources": sources,
+        "unavailable_providers": errors
     }
