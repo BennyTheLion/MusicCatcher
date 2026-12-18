@@ -13,6 +13,10 @@ services:
 
     environment:
       DEBUG_MODE: "false"
+      MUSICCATCHER_REQUIRE_AUTH: "true"
+      MUSICCATCHER_USER: "${MUSICCATCHER_USER:?Required}"
+      MUSICCATCHER_PASSWORD: "${MUSICCATCHER_PASSWORD:?Required}"
+      JAMENDO_CLIENT_ID: "${JAMENDO_CLIENT_ID:-}"
       TZ: Asia/Jerusalem
 
     mem_limit: 1g
@@ -26,7 +30,7 @@ services:
       - ALL
 
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3

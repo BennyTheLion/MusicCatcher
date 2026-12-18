@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import os
 import tempfile
 import json
@@ -166,6 +166,77 @@ def search_music(
         return find_sources(artist, title)
     except Exception:
         raise HTTPException(502, "Music search unavailable")
+
+
+
+import base64
+import hmac
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+AUTH_USER = os.getenv("MUSICCATCHER_USER", "")
+AUTH_PASSWORD = os.getenv("MUSICCATCHER_PASSWORD", "")
+
+AUTH_REQUIRED = (
+    os.getenv("MUSICCATCHER_REQUIRE_AUTH", "false").lower()
+    == "true"
+)
+
+if AUTH_REQUIRED and not (AUTH_USER and AUTH_PASSWORD):
+    raise RuntimeError("Authentication credentials are required")
+
+if bool(AUTH_USER) != bool(AUTH_PASSWORD):
+    raise RuntimeError("Incomplete authentication configuration")
+
+
+@app.middleware("http")
+async def authenticate(request: Request, call_next):
+
+    if request.url.path == "/api/health":
+        return await call_next(request)
+
+    if not AUTH_USER or not AUTH_PASSWORD:
+        return await call_next(request)
+
+    authorization = request.headers.get("Authorization", "")
+
+    try:
+        scheme, encoded = authorization.split(" ", 1)
+
+        if scheme.lower() == "basic":
+            decoded = base64.b64decode(
+                encoded, validate=True
+            ).decode("utf-8")
+
+            username, password = decoded.split(":", 1)
+
+            valid_user = hmac.compare_digest(
+                username.encode(), AUTH_USER.encode()
+            )
+
+            valid_password = hmac.compare_digest(
+                password.encode(), AUTH_PASSWORD.encode()
+            )
+
+            if valid_user and valid_password:
+                return await call_next(request)
+
+    except (ValueError, UnicodeError):
+        pass
+
+    return JSONResponse(
+        status_code=401,
+        content={"detail": "Authentication required"},
+        headers={
+            "WWW-Authenticate": 'Basic realm="MusicCatcher"'
+        }
+    )
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
 
 
 app.mount(
