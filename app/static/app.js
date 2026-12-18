@@ -176,7 +176,7 @@ async function searchRecognizedTrack(track, isTest = false) {
         }
 
         if (!data.sources || data.sources.length === 0) {
-            info.textContent = "No authorized download source found.";
+            info.textContent = "No downloadable match for " + track.artist + " - " + track.title;
             return;
         }
 
@@ -215,4 +215,14 @@ async function searchRecognizedTrack(track, isTest = false) {
 
         console.error("Music search error:", error);
     }
+}
+
+
+const diagnosticsEnabled =
+    new URLSearchParams(window.location.search)
+        .get("debug") === "1";
+
+if (!diagnosticsEnabled) {
+    downloadPanel.style.display = "none";
+    document.querySelector("#testJamendo").style.display = "none";
 }
