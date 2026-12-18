@@ -1,0 +1,39 @@
+services:
+  musiccatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: musiccatcher
+
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:8765:8765"
+
+    environment:
+      DEBUG_MODE: "false"
+      TZ: Asia/Jerusalem
+
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

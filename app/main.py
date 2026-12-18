@@ -1,4 +1,5 @@
-﻿import asyncio
+import asyncio
+import os
 import tempfile
 import json
 import shutil
@@ -11,7 +12,7 @@ from app.services.recognition import recognize
 
 app = FastAPI(title='MusicCatcher POC v0.2')
 
-DEBUG_MODE = True
+DEBUG_MODE = os.getenv("DEBUG_MODE", "false").lower() == "true"
 DEBUG_DIR = Path(__file__).resolve().parent.parent / 'debug_recordings'
 
 
