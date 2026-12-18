@@ -153,6 +153,21 @@ def download_demo(
         raise HTTPException(502, "Audio download failed")
 
 
+from fastapi import Query
+from app.services.search import find_sources
+
+
+@app.get("/api/search")
+def search_music(
+    artist: str = Query(min_length=1, max_length=200),
+    title: str = Query(min_length=1, max_length=200)
+):
+    try:
+        return find_sources(artist, title)
+    except Exception:
+        raise HTTPException(502, "Music search unavailable")
+
+
 app.mount(
     '/',
     StaticFiles(
@@ -161,4 +176,5 @@ app.mount(
     ),
     name='web'
 )
+
 

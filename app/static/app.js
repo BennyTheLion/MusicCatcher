@@ -58,7 +58,7 @@ button.onclick = async () => {
     const data = await response.json();
     if (!response.ok) throw Error(data.detail || 'Request failed');
     status.textContent = data.matched ? 'Recognized!' : 'No match. Try again.';
-    if(data.matched){document.querySelector('#title').textContent=data.title;document.querySelector('#artist').textContent=data.artist;document.querySelector('#timing').textContent=`Recognition: ${data.seconds} s`;result.hidden=false;}
+    if(data.matched){document.querySelector('#title').textContent=data.title;document.querySelector('#artist').textContent=data.artist;document.querySelector('#timing').textContent=`Recognition: ${data.seconds} s`;result.hidden=false; await searchRecognizedTrack(data);}
   } catch(e){status.textContent=e.message;} finally {clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());button.disabled=false;}
 };
 
@@ -99,4 +99,61 @@ document.querySelector("#downloadDemo").onclick = () => {
         "/api/download/demo?quality=" +
         encodeURIComponent(quality);
 };
+
+
+
+async function searchRecognizedTrack(track) {
+
+    let panel = document.querySelector("#musicSources");
+
+    if (!panel) {
+        panel = document.createElement("div");
+        panel.id = "musicSources";
+        document.querySelector("#result").appendChild(panel);
+    }
+
+    panel.textContent = "Searching for downloadable music...";
+
+    try {
+        const params = new URLSearchParams({
+            artist: track.artist || "",
+            title: track.title || ""
+        });
+
+        const response = await fetch("/api/search?" + params);
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error("Music search failed");
+        }
+
+        panel.replaceChildren();
+
+        if (data.status === "provider_not_configured") {
+            panel.textContent = "Search provider not configured.";
+        } else if (!data.sources.length) {
+            panel.textContent = "No authorized download source found.";
+        }
+
+        for (const source of data.sources) {
+
+            const link = document.createElement("a");
+
+            link.href = source.url;
+            link.textContent = "Download MP3 - " + source.provider;
+            link.style.display = "block";
+            link.style.padding = "14px";
+            link.style.marginTop = "10px";
+            link.style.background = "#16a34a";
+            link.style.color = "white";
+            link.style.borderRadius = "8px";
+            link.rel = "noreferrer";
+
+            panel.appendChild(link);
+        }
+
+    } catch (error) {
+        panel.textContent = error.message;
+    }
+}
 
