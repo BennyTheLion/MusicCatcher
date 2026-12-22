@@ -1,3 +1,15 @@
+# MusicCatcher v0.9.5 — VPS compatibility
+
+VPS Docker mode now keeps Settings visible even when Telegram is disabled. The
+Telegram integration is optional, and requires a private, separately enrolled
+server browser profile, application HTTP authentication and explicit per-job
+authorization. It is disabled by default. Local Windows mode retains its
+existing browser profile and localhost-only policy; local filesystem saves are
+never allowed in VPS mode.
+
+See `VPS-0.9.5.md` for deployment, private enrollment, verification and rollback.
+The older Windows-only instructions below remain valid for local operation.
+
 # MusicCatcher v0.8.2 — Spotify-first Telegram automation
 
 A private, mobile-friendly web application built on the supplied MusicCatcher

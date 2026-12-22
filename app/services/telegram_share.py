@@ -1,8 +1,7 @@
-"""Explicit local Spotify reference sharing; no automated stream extraction."""
+"""Explicit Spotify reference sharing; no automated stream extraction."""
 import os
-from pathlib import Path
 import re
-from app.services.telegram_transport import enabled, profile_access
+from app.services.telegram_transport import enabled, profile_access, launch_context
 
 
 
@@ -14,18 +13,15 @@ def track_url(track_id):
 
 def send_catalog_link(track_id):
     if not enabled():
-        raise RuntimeError("Start MusicCatcher in local Telegram mode")
+        raise RuntimeError("Start MusicCatcher in Telegram mode")
     url = track_url(track_id)
     from playwright.sync_api import sync_playwright
-    profile = Path(os.getenv("LOCALAPPDATA", str(Path.home()/".local/share"))) / "MusicCatcher-Telegram" / "browser_profile"
-    if not profile.is_dir():
-        raise RuntimeError("Existing Telegram profile not found")
     username = os.getenv("MUSICCATCHER_DEEZLOAD_BOT", "DeezLoadApp").lstrip("@")
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}",username):
         raise ValueError("Invalid Telegram bot username")
     suffix = "#@" + username.lower()
     with profile_access(), sync_playwright() as p:
-        context=p.chromium.launch_persistent_context(str(profile),headless=False,accept_downloads=True)
+        context=launch_context(p)
         try:
             page=context.pages[0] if context.pages else context.new_page()
             page.goto("https://web.telegram.org/k/#@" + username,timeout=30000)

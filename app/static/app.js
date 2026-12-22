@@ -266,6 +266,7 @@ albumDialog.addEventListener("close", () => {
 const botSetup = $("botSetup");
 const SETTINGS_KEY = "musiccatcher.botSettings.v1";
 let botSettings = null;
+let telegramAvailable = false;
 let sourcePriority = "spotify";
 let sourceFallback = true;
 try {
@@ -293,8 +294,8 @@ try {
   if (Array.isArray(saved)) botSettings = saved.filter(b => ["deezload","scdlbot"].includes(b));
 } catch (_) {}
 function refreshBotPermission() {
-  $("authorizedBot").disabled = !botSettings?.length;
-  if (!botSettings?.length) $("authorizedBot").checked = false;
+  $("authorizedBot").disabled = !telegramAvailable || !botSettings?.length;
+  if (!telegramAvailable || !botSettings?.length) $("authorizedBot").checked = false;
 }
 function showBotSetup() {
   $("setupDeez").checked = !!botSettings?.includes("deezload");
@@ -321,7 +322,7 @@ $("setupSave").addEventListener("click", () => {
 });
 async function searchRecognizedTrack(track) {
   const requestId = ++sequence;
-  const authorized = !$("botPermission").hidden && $("authorizedBot").checked && !!botSettings?.length;
+  const authorized = telegramAvailable && !$("botPermission").hidden && $("authorizedBot").checked && !!botSettings?.length;
   if (!authorized) renderSpotify(track, requestId);
   const info = $("musicSearchStatus");
   const progress = $("jobProgress");
@@ -527,9 +528,19 @@ $("libraryNext").addEventListener("click",()=>{libraryPage++;loadLibrary();});
 loadLibrary();
 
 api("/api/mode").then(mode => {
-  $("botPermission").hidden = !mode.telegram;
-  $("botSettings").hidden = !mode.telegram;
+  telegramAvailable = !!mode.telegram;
+  $("botPermission").hidden = !telegramAvailable;
+  const messages = {
+    ready:"Telegram is available. Select the services you authorize.",
+    disabled:"Telegram is disabled on this installation. You can save preferences; bot downloads are unavailable.",
+    setup_required:"Telegram needs a private server session. Ask the server administrator to complete setup.",
+    authentication_required:"Server Telegram requires application authentication.",
+    local_only:"Telegram is only available on the local installation."
+  };
+  $("telegramStatus").textContent = messages[mode.telegram_status] || (telegramAvailable ? messages.ready : messages.disabled);
   localSave = !!mode.local_save;
   refreshBotPermission();
   if (mode.telegram && botSettings === null) showBotSetup();
-}).catch(() => {});
+}).catch(() => {
+  $("telegramStatus").textContent = "Could not check availability. Telegram downloads are disabled until the page reconnects.";
+});

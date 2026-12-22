@@ -34,7 +34,7 @@ def check_mp3(path, artist, title, max_bytes, duration_ms=None, aliases=()):
 def receive(url, artist, title, destination, max_bytes, report, duration_ms=None, aliases=(),
             bot_username=None, attachment_handler=None):
     if not transport.enabled() or not (catalog_flow.spotify_url(url) or catalog_flow.youtube_url(url)):
-        raise ValueError("Local Telegram mode and a supported public track URL required")
+        raise ValueError("Telegram mode and a supported public track URL required")
     from playwright.sync_api import sync_playwright
     username = (bot_username or os.getenv("MUSICCATCHER_DEEZLOAD_BOT", "DeezLoadApp")).lstrip("@")
     if bot_username is not None and (username.lower() != "scdlbot" or not catalog_flow.youtube_url(url)):
@@ -42,11 +42,8 @@ def receive(url, artist, title, destination, max_bytes, report, duration_ms=None
     if not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
         raise ValueError("Invalid Telegram bot username")
     suffix = "#@" + username.lower()
-    profile = Path(os.getenv("LOCALAPPDATA", str(Path.home()/".local/share"))) / "MusicCatcher-Telegram" / "browser_profile"
-    if not profile.is_dir():
-        raise RuntimeError("Existing Telegram profile not found")
     with transport.profile_access(), sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(str(profile), headless=False, accept_downloads=True)
+        context = transport.launch_context(p)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto("https://web.telegram.org/k/" + suffix, timeout=30000)

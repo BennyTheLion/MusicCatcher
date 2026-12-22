@@ -10,7 +10,7 @@ from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from app.services.recognition import recognize
 
-app = FastAPI(title='MusicCatcher v0.8.2')
+app = FastAPI(title='MusicCatcher v0.9.5')
 
 DEBUG_MODE = os.getenv("DEBUG_MODE", "false").lower() == "true"
 DEBUG_DIR = Path(__file__).resolve().parent.parent / 'debug_recordings'
@@ -259,6 +259,34 @@ from app.services import library
 from app.services.youtube import discover
 
 
+def is_loopback(request):
+    return bool(request.client and request.client.host in {"127.0.0.1", "::1"})
+
+
+def telegram_status(request):
+    transport = library.telegram_transport
+    if not transport.enabled():
+        return "disabled"
+    if transport.server_mode():
+        # Authentication middleware validates credentials on every protected endpoint.
+        # Explicit server mode must never fall back to the unauthenticated local policy.
+        if not (AUTH_REQUIRED and AUTH_USER and AUTH_PASSWORD):
+            return "authentication_required"
+        if not transport.server_profile_ready():
+            return "setup_required"
+        return "ready"
+    return "ready" if is_loopback(request) else "local_only"
+
+
+def telegram_allowed(request):
+    return telegram_status(request) == "ready"
+
+
+def local_save_allowed(request):
+    from app.services import local_save
+    return not library.telegram_transport.server_mode() and local_save.enabled() and is_loopback(request)
+
+
 class DownloadRequest(BaseModel):
     bots: list[Literal["deezload", "scdlbot"]] | None = Field(default=None, max_length=2)
     priority: Literal["spotify", "youtube", "automatic"] = "spotify"
@@ -274,10 +302,19 @@ class DownloadRequest(BaseModel):
 def start_job(data: DownloadRequest, request: Request):
     if not data.artist.strip() or not data.title.strip():
         raise HTTPException(400, "Artist and title required")
-    if data.authorized and (not library.telegram_transport.enabled() or
-            not request.client or request.client.host not in {"127.0.0.1", "::1"} or
+    if data.authorized and (not telegram_allowed(request) or
             request.headers.get("X-MusicCatcher-Share") != "1"):
-        raise HTTPException(403, "Local authorized Telegram mode required")
+        raise HTTPException(403, "Authorized Telegram mode required")
+    # Legacy local clients omit bots and can use their local upload-bot path.
+    # VPS requests must never implicitly route a URL via the server's session.
+    if library.telegram_transport.server_mode():
+        if data.authorized and not data.bots:
+            raise HTTPException(400, "Select at least one authorized Telegram bot")
+        bots = data.bots if data.authorized else []
+        try:
+            return {"id": library.submit(data.artist, data.title, data.authorized, data.album, data.shazam_id, bots, data.priority, data.fallback)}
+        except OverflowError:
+            raise HTTPException(429, "Download queue full")
     try:
         if data.bots is not None:
             return {"id": library.submit(data.artist, data.title, data.authorized, data.album, data.shazam_id, data.bots, data.priority, data.fallback)}
@@ -293,10 +330,8 @@ class AlbumDecision(BaseModel):
 
 @app.post("/api/jobs/{job_id}/album-decision")
 def album_decision(job_id: str, data: AlbumDecision, request: Request):
-    if (not library.telegram_transport.enabled() or not request.client
-            or request.client.host not in {"127.0.0.1", "::1"}
-            or request.headers.get("X-MusicCatcher-Share") != "1"):
-        raise HTTPException(403, "Local authorized Telegram mode required")
+    if (not telegram_allowed(request) or request.headers.get("X-MusicCatcher-Share") != "1"):
+        raise HTTPException(403, "Authorized Telegram mode required")
     if not library.decide_album(job_id, data.approved):
         raise HTTPException(409, "Album approval is no longer pending")
     return {"status": "ok"}
@@ -311,10 +346,10 @@ def get_job(job_id: str):
 
 @app.get("/api/mode")
 def app_mode(request: Request):
-    from app.services import local_save
-    local = bool(request.client and request.client.host in {"127.0.0.1", "::1"})
-    return {"telegram": bool(library.telegram_transport.enabled() and local),
-            "local_save": bool(local_save.enabled() and local)}
+    status = telegram_status(request)
+    return {"telegram": status == "ready", "telegram_status": status,
+            "deployment": "server" if library.telegram_transport.server_mode() else "local",
+            "local_save": local_save_allowed(request), "version": "0.9.5"}
 
 
 class LocalSaveRequest(BaseModel):
@@ -324,7 +359,7 @@ class LocalSaveRequest(BaseModel):
 @app.post("/api/library/{track_id}/save-local")
 def save_local_file(track_id: str, data: LocalSaveRequest, request: Request):
     from app.services import local_save
-    if not local_save.enabled() or not request.client or request.client.host not in {"127.0.0.1", "::1"} or request.headers.get("X-MusicCatcher-Save")!="1":
+    if not local_save_allowed(request) or request.headers.get("X-MusicCatcher-Save")!="1":
         raise HTTPException(403, "Local Windows save mode required")
     if not library.cached(track_id):
         raise HTTPException(404, "Audio file not found")
@@ -426,8 +461,8 @@ class SpotifyShareRequest(BaseModel):
 
 @app.post("/api/telegram/share-spotify")
 def share_spotify(data: SpotifyShareRequest, request: Request):
-    if not telegram_transport.enabled() or not request.client or request.client.host not in {"127.0.0.1", "::1"}:
-        raise HTTPException(403, "Local Telegram mode required")
+    if not telegram_allowed(request):
+        raise HTTPException(403, "Authorized Telegram mode required")
     if request.headers.get("X-MusicCatcher-Share") != "1" or not data.authorized:
         raise HTTPException(400, "Confirm authorized audio use before sending")
     try:

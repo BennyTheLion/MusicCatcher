@@ -1,9 +1,9 @@
-"""Local, opt-in Telegram Web transport for public authorized audio URLs.
+"""Opt-in Telegram Web transport for public authorized audio URLs.
 
 Only URLs produced by the trusted provider search are accepted. The normal
 Telegram Download menu is used. A byte-for-byte reference from the provider
 prevents saving an unrelated attachment from the chat. No Telegram credentials
-are exposed to the web UI or moved to a remote server.
+are exposed to the web UI. VPS enrollment uses a separate private profile.
 """
 import hashlib
 import os
@@ -32,6 +32,34 @@ def profile_access():
 
 def enabled():
     return os.getenv("MUSICCATCHER_TELEGRAM_ENABLED", "false").lower() == "true"
+
+
+def server_mode():
+    return os.getenv("MUSICCATCHER_DEPLOYMENT", "local").lower() == "server"
+
+
+def profile_path():
+    if server_mode():
+        return Path(os.getenv("MUSICCATCHER_TELEGRAM_PROFILE", "/data/telegram-profile/browser_profile"))
+    return Path(os.getenv("LOCALAPPDATA", str(Path.home()/".local/share"))) / "MusicCatcher-Telegram" / "browser_profile"
+
+
+def enrollment_marker():
+    return profile_path().parent / ".enrolled"
+
+
+def server_profile_ready():
+    return profile_path().is_dir() and enrollment_marker().is_file()
+
+
+def launch_context(playwright):
+    profile = profile_path()
+    if not profile.is_dir():
+        raise RuntimeError("Existing Telegram browser profile is missing")
+    if server_mode() and not server_profile_ready():
+        raise RuntimeError("VPS Telegram profile must be enrolled first")
+    return playwright.chromium.launch_persistent_context(
+        str(profile), headless=server_mode(), accept_downloads=True)
 
 
 def public_source(url):
@@ -71,12 +99,8 @@ def receive(url, reference, destination, report=lambda _phase: None):
         raise ValueError("Source cannot be shared with Telegram")
     # Import lazily so the regular Docker/direct mode needs no Playwright.
     from playwright.sync_api import sync_playwright
-    base = Path(os.getenv("LOCALAPPDATA", str(Path.home()/".local/share"))) / "MusicCatcher-Telegram"
-    profile = base / "browser_profile"
-    if not profile.is_dir():
-        raise RuntimeError("The existing Telegram browser profile is missing")
     with profile_access(), sync_playwright() as p:
-        context = p.chromium.launch_persistent_context(str(profile),headless=False,accept_downloads=True)
+        context = launch_context(p)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             page.goto(BOT, timeout=30000)
