@@ -18,3 +18,9 @@ recognition_result.json
 *.webm
 *.m4a
 *.ogg
+
+music_library/
+
+*.session
+*.session-journal
+browser_profile/

@@ -1,1 +1,167 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MusicCatcher</title><link rel="stylesheet" href="style.css?v=0.4.0"></head><body><main><h1>MusicCatcher</h1><p>Discover. Recognize. Save.</p><button id="record">Tap to identify</button><p id="status" role="status">Ready · 10 seconds recording</p><section id="result" hidden><h2 id="title"></h2><p id="artist"></p><p id="timing"></p></section></main><script src="app.js?v=0.4.0"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#11151e">
+<title>MusicCatcher</title>
+<link rel="stylesheet" href="style.css?v=0.9.4-library-design">
+</head>
+<body>
+<main>
+<header><div class="brand"><span class="mark" aria-hidden="true">♪</span><h1>MusicCatcher</h1></div><div class="header-links"><button id="botSettings" class="subtle" type="button" hidden>Settings</button><a href="#libraryPanel">Library</a></div></header>
+<section class="capture">
+<button id="record" type="button" aria-label="Identify music"><span class="microphone" aria-hidden="true"></span><span>Identify song</span></button>
+<p id="status" role="status" aria-live="polite">Tap to identify · up to 30 seconds</p>
+<label class="switch"><input id="autoSave" type="checkbox" checked> Save available MP3 automatically after 5 seconds</label>
+<label class="switch" id="botPermission" hidden><input id="authorizedBot" type="checkbox"> Request MP3 via enabled Telegram bots (I have permission to obtain the audio)</label>
+<audio id="audioPreview" controls hidden></audio>
+</section>
+<section id="result" hidden aria-live="polite">
+<p id="resultLabel" class="eyebrow">Track</p>
+<h2 id="title"></h2><p id="artist"></p><p id="timing" class="muted"></p>
+<div id="jobPanel" hidden>
+<p id="musicSearchStatus" role="status"></p>
+<progress id="jobProgress" hidden></progress>
+<div id="musicSources"></div>
+</div>
+<div id="spotifyPanel" hidden></div>
+<div id="alternatives" hidden></div>
+</section>
+<section>
+<h2>Find a track</h2>
+<form id="manualSearch">
+<label for="artistInput">Artist</label><input id="artistInput" required maxlength="200" placeholder="Artist name" autocomplete="off">
+<label for="titleInput">Track</label><input id="titleInput" required maxlength="200" placeholder="Track title" autocomplete="off">
+<button class="primary" id="manualButton" type="submit">Find &amp; download</button>
+</form>
+</section>
+<section id="libraryPanel">
+<div class="section-head lib-heading">
+  <div class="lib-title"><span class="lib-heading-icon" aria-hidden="true">♫</span><h2>My Library</h2></div>
+  <button id="refreshLibrary" class="lib-icon" type="button" title="Refresh library" aria-label="Refresh library">↻</button>
+</div>
+<div id="librarySummary" class="lib-summary" aria-label="Library overview">
+  <div class="lib-stat lib-stat-tracks"><strong id="libraryTrackCount">—</strong><span>Tracks</span></div>
+  <div class="lib-stat lib-stat-artists"><strong id="libraryArtistCount">—</strong><span>Artists</span></div>
+  <div class="lib-stat lib-stat-size"><strong id="libraryTotalSize">—</strong><span>Music size</span></div>
+</div>
+<p id="libraryStatus" role="status" class="muted"></p>
+<div class="lib-search-wrap"><span class="lib-search-icon" aria-hidden="true"></span><input id="librarySearch" type="search" placeholder="Search song or artist…" aria-label="Search song or artist" autocomplete="off" maxlength="200"></div>
+<div class="lib-filters">
+<select id="librarySource" aria-label="Music source"><option value="">All sources</option><option>Spotify</option><option>YouTube</option><option>Jamendo</option><option>Audius</option><option>Other</option></select>
+<select id="librarySort" aria-label="Sort tracks"><option value="recent">Newest first</option><option value="title">Track name</option><option value="artist">Artist</option><option value="size">Largest first</option></select>
+</div>
+<div id="libraryPlayer" hidden><div class="section-head"><strong id="libraryPlaying"></strong><button id="libraryStop" class="lib-icon" type="button" aria-label="Close player">×</button></div><audio id="libraryAudio" controls preload="none"></audio></div>
+<div id="libraryItems"></div>
+<div class="lib-pagination"><label for="libraryLimit">Per page</label><select id="libraryLimit"><option>10</option><option>20</option><option>50</option></select><span id="libraryPage" class="muted"></span><button id="libraryPrev" class="lib-icon" aria-label="Previous page" type="button">‹</button><button id="libraryNext" class="lib-icon" aria-label="Next page" type="button">›</button></div>
+</section>
+<dialog id="libraryTrackDialog" aria-labelledby="libraryTrackTitle">
+<h2 id="libraryTrackTitle"></h2><p id="libraryTrackDetails" class="muted"></p>
+<div id="libraryTrackActions">
+<button id="libraryPlay" class="provider-link" type="button">▶ Play track</button>
+<button id="librarySave" class="provider-link" type="button">↓ Save MP3 to this device</button>
+<a id="libraryOpenSource" class="provider-link" target="_blank" rel="noopener noreferrer" hidden>Open original source ↗</a>
+<p id="librarySourceMissing" class="muted" hidden>Original source link not saved.</p>
+<button id="libraryDelete" class="provider-link lib-danger" type="button">Delete from library</button>
+</div>
+<div id="libraryDeleteConfirm" hidden><p>Remove this track from MusicCatcher? Copies already saved to your devices will stay there.</p><button id="libraryDeleteYes" type="button" class="provider-link lib-danger">Confirm deletion</button><button id="libraryDeleteNo" type="button" class="provider-link">Keep track</button></div>
+<p id="libraryActionStatus" role="status" class="muted"></p><button id="libraryTrackClose" class="subtle" type="button">Close</button>
+</dialog>
+<dialog id="botSetup" aria-labelledby="botSetupHeading">
+  <div class="settings-shell" id="settingsDesignV2">
+    <div class="settings-head">
+      <div class="settings-symbol" aria-hidden="true">♪</div>
+      <div><h2 id="botSetupHeading">MusicCatcher Settings</h2><p>Download services</p></div>
+    </div>
+    <div class="settings-body">
+      <p class="settings-intro">Open each bot in your Telegram account and complete its setup.</p>
+      <div class="setup-card setup-deez">
+        <div class="setup-top">
+          <span class="service-icon deez-icon" aria-hidden="true">♫</span>
+          <strong>DeezLoad</strong><span class="service-badge spotify-badge">Spotify</span>
+        </div>
+        <a class="provider-link" href="https://t.me/DeezLoadApp" target="_blank" rel="noopener noreferrer">Open DeezLoad <span aria-hidden="true">↗</span></a>
+        <label class="switch"><input id="setupDeez" type="checkbox">I have started this bot and agree to send Spotify links.</label>
+      </div>
+      <div class="setup-card setup-scdl">
+        <div class="setup-top">
+          <span class="service-icon scdl-icon" aria-hidden="true"><span></span></span>
+          <strong>scdlbot</strong><span class="service-badge youtube-badge">YouTube</span>
+        </div>
+        <a class="provider-link" href="https://t.me/scdlbot" target="_blank" rel="noopener noreferrer">Open scdlbot <span aria-hidden="true">↗</span></a>
+        <label class="switch"><input id="setupScdl" type="checkbox">I have started this bot and agree to send YouTube links.</label>
+      </div>
+      <fieldset class="priority-settings">
+        <legend>Preferred music source</legend>
+        <label class="priority-option spotify-option">
+          <input type="radio" name="sourcePriority" value="spotify" checked>
+          <span class="source-icon spotify-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="source-copy"><strong>Spotify First</strong><small>DeezLoad</small></span>
+          <span class="recommend-label">Default</span>
+        </label>
+        <label class="priority-option youtube-option">
+          <input type="radio" name="sourcePriority" value="youtube">
+          <span class="source-icon youtube-icon" aria-hidden="true"><span></span></span>
+          <span class="source-copy"><strong>YouTube First</strong><small>scdlbot</small></span>
+        </label>
+        <label class="priority-option smart-option">
+          <input type="radio" name="sourcePriority" value="automatic">
+          <span class="source-icon smart-icon" aria-hidden="true">⚡</span>
+          <span class="source-copy"><strong>Smart Mode</strong><small>Prefer original-album matches</small></span>
+        </label>
+        <label class="switch fallback-switch"><input id="setupFallback" type="checkbox" checked>Automatic fallback</label>
+        <p class="detail" id="setupOrder" aria-live="polite"></p>
+      </fieldset>
+      <p class="settings-privacy">Only authorized audio. You can disable services at any time. No passwords or verification codes are collected.</p>
+    </div>
+    <div class="save-actions">
+      <button id="setupCancel" class="subtle" type="button">Cancel</button>
+      <button id="setupSave" class="primary" type="button">Save settings</button>
+    </div>
+  </div>
+</dialog>
+<dialog id="albumDialog" aria-labelledby="albumDialogHeading" aria-describedby="albumDialogDescription">
+  <div class="album-dialog-header">
+    <span class="album-dialog-icon" aria-hidden="true">♪</span>
+    <div>
+      <h2 id="albumDialogHeading">Different album found</h2>
+      <p id="albumDialogDescription">Do you want to use this release instead?</p>
+    </div>
+  </div>
+  <div class="album-comparison">
+    <div class="album-card album-original">
+      <div class="album-card-label">Recognized by Shazam</div>
+      <p class="album-track" id="albumOriginalTrack" dir="auto"></p>
+      <p class="album-name" id="albumOriginalName" dir="auto"></p>
+    </div>
+    <div class="album-card album-alternative">
+      <div class="album-card-label">Found on Spotify</div>
+      <p class="album-track" id="albumFoundTrack" dir="auto"></p>
+      <p class="album-name" id="albumFoundName" dir="auto"></p>
+      <a id="albumSpotifyLink" target="_blank" rel="noopener noreferrer" hidden>Open in Spotify ↗</a>
+    </div>
+  </div>
+  <p class="album-permission">Approve only if you accept this version and have permission to download it.</p>
+  <div class="album-actions">
+    <button id="albumDecline" type="button" autofocus>Cancel</button>
+    <button id="albumApprove" type="button">Approve &amp; continue</button>
+  </div>
+</dialog>
+<dialog id="saveDialog" aria-labelledby="saveHeading">
+<form id="saveForm">
+<h2 id="saveHeading">Save MP3</h2>
+<p id="saveTrack" class="muted"></p>
+<label for="saveFilename">Filename</label>
+<input id="saveFilename" maxlength="180" required autocomplete="off">
+<p class="detail">Destination: your browser's Downloads or Files folder. Your browser may ask where to save.</p>
+<p id="saveCountdown" role="status"></p>
+<div class="save-actions"><button id="cancelSave" class="subtle" type="button">Cancel</button><button id="confirmSave" autofocus class="primary" type="submit">Save MP3</button></div>
+</form>
+</dialog>
+<p id="saveNotice" role="status" class="save-notice" hidden></p>
+</main>
+<script src="recognition-window.js?v=0.8.2" defer></script>
+<script src="app.js?v=0.9.4-library-design" defer></script>
+</body>
+</html>

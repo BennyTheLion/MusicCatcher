@@ -23,7 +23,9 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r requirements.txt \
     && python -m pip check
 
-RUN useradd --create-home --uid 10001 musiccatcher
+RUN useradd --create-home --uid 10001 musiccatcher \
+    && mkdir -p /data/music-library \
+    && chown musiccatcher:musiccatcher /data/music-library
 
 COPY --chown=musiccatcher:musiccatcher app ./app
 

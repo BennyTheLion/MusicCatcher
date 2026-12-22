@@ -6,18 +6,18 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from app.services.recognition import recognize
 
-app = FastAPI(title='MusicCatcher POC v0.2')
+app = FastAPI(title='MusicCatcher v0.8.2')
 
 DEBUG_MODE = os.getenv("DEBUG_MODE", "false").lower() == "true"
 DEBUG_DIR = Path(__file__).resolve().parent.parent / 'debug_recordings'
 
 
 @app.post('/api/recognize')
-async def identify(audio: UploadFile = File(...)):
+async def identify(audio: UploadFile = File(...), budget_seconds: int = Query(default=10, ge=1, le=10)):
     try:
         data = await audio.read(8 * 1024 * 1024 + 1)
 
@@ -56,6 +56,7 @@ async def identify(audio: UploadFile = File(...)):
                     debug_folder / f'recording_original{extension}'
                 )
 
+            deadline = asyncio.get_running_loop().time() + budget_seconds
             proc = await asyncio.create_subprocess_exec(
                 'ffmpeg',
                 '-nostdin',
@@ -73,12 +74,16 @@ async def identify(audio: UploadFile = File(...)):
 
             try:
                 _, err = await asyncio.wait_for(
-                    proc.communicate(), 20
+                    proc.communicate(), max(0.01, deadline - asyncio.get_running_loop().time())
                 )
-            except asyncio.TimeoutError:
-                proc.kill()
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
                 await proc.communicate()
-                raise HTTPException(504, 'Audio conversion timed out')
+                raise
 
             if proc.returncode:
                 print(f'FFmpeg error: {err.decode(errors="replace")}')
@@ -93,7 +98,7 @@ async def identify(audio: UploadFile = File(...)):
                 )
                 print(f'Debug folder: {debug_folder}')
 
-            result = await recognize(target)
+            result = await asyncio.wait_for(recognize(target), max(0.01, deadline - asyncio.get_running_loop().time()))
 
             print(f'Recognition result: {result}')
 
@@ -193,6 +198,16 @@ if bool(AUTH_USER) != bool(AUTH_PASSWORD):
 @app.middleware("http")
 async def authenticate(request: Request, call_next):
 
+    if request.url.path == "/api/library/import":
+        if request.headers.get("X-MusicCatcher-Import") != "1":
+            return JSONResponse(status_code=400, content={"detail": "Import request header required"})
+        length = request.headers.get("content-length", "")
+        if not length.isdigit() or int(length) > library.MAX_BYTES + 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Import size limit exceeded"})
+
+    if request.url.path.startswith("/api/relay/") and request.method in {"GET", "HEAD"}:
+        return await call_next(request)
+
     if request.url.path == "/api/health":
         return await call_next(request)
 
@@ -237,6 +252,216 @@ async def authenticate(request: Request, call_next):
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+from pydantic import BaseModel, Field
+from app.services import library
+from app.services.youtube import discover
+
+
+class DownloadRequest(BaseModel):
+    bots: list[Literal["deezload", "scdlbot"]] | None = Field(default=None, max_length=2)
+    priority: Literal["spotify", "youtube", "automatic"] = "spotify"
+    fallback: bool = True
+    shazam_id: str | None = Field(default=None, pattern=r'^[0-9]{1,20}$')
+    album: str | None = Field(default=None, max_length=200)
+    artist: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    authorized: bool = False
+
+
+@app.post("/api/jobs", status_code=202)
+def start_job(data: DownloadRequest, request: Request):
+    if not data.artist.strip() or not data.title.strip():
+        raise HTTPException(400, "Artist and title required")
+    if data.authorized and (not library.telegram_transport.enabled() or
+            not request.client or request.client.host not in {"127.0.0.1", "::1"} or
+            request.headers.get("X-MusicCatcher-Share") != "1"):
+        raise HTTPException(403, "Local authorized Telegram mode required")
+    try:
+        if data.bots is not None:
+            return {"id": library.submit(data.artist, data.title, data.authorized, data.album, data.shazam_id, data.bots, data.priority, data.fallback)}
+        if data.shazam_id:
+            return {"id": library.submit(data.artist, data.title, data.authorized, data.album, data.shazam_id)}
+        return {"id": library.submit(data.artist, data.title, data.authorized, data.album) if data.album else library.submit(data.artist, data.title, data.authorized)}
+    except OverflowError:
+        raise HTTPException(429, "Download queue full")
+
+
+class AlbumDecision(BaseModel):
+    approved: bool
+
+@app.post("/api/jobs/{job_id}/album-decision")
+def album_decision(job_id: str, data: AlbumDecision, request: Request):
+    if (not library.telegram_transport.enabled() or not request.client
+            or request.client.host not in {"127.0.0.1", "::1"}
+            or request.headers.get("X-MusicCatcher-Share") != "1"):
+        raise HTTPException(403, "Local authorized Telegram mode required")
+    if not library.decide_album(job_id, data.approved):
+        raise HTTPException(409, "Album approval is no longer pending")
+    return {"status": "ok"}
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    result = library.job_status(job_id)
+    if not result:
+        raise HTTPException(404, "Download job not found")
+    return result
+
+
+@app.get("/api/mode")
+def app_mode(request: Request):
+    from app.services import local_save
+    local = bool(request.client and request.client.host in {"127.0.0.1", "::1"})
+    return {"telegram": bool(library.telegram_transport.enabled() and local),
+            "local_save": bool(local_save.enabled() and local)}
+
+
+class LocalSaveRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+
+
+@app.post("/api/library/{track_id}/save-local")
+def save_local_file(track_id: str, data: LocalSaveRequest, request: Request):
+    from app.services import local_save
+    if not local_save.enabled() or not request.client or request.client.host not in {"127.0.0.1", "::1"} or request.headers.get("X-MusicCatcher-Save")!="1":
+        raise HTTPException(403, "Local Windows save mode required")
+    if not library.cached(track_id):
+        raise HTTPException(404, "Audio file not found")
+    try:
+        target = local_save.save(library.ROOT / f"{track_id}.mp3", local_save.download_dir(), data.filename)
+        return {"filename":target.name, "path":str(target)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except Exception:
+        raise HTTPException(502, "Local save failed")
+
+
+@app.api_route("/api/relay/{token}/audio.mp3", methods=["GET", "HEAD"])
+def relay_audio(token: str):
+    from app.services import relay
+    path = relay.resolve(token)
+    if not path:
+        raise HTTPException(404, "Expired or missing file")
+    return FileResponse(path, media_type="audio/mpeg", filename="audio.mp3",
+                        headers={"Cache-Control": "private, no-store", "Referrer-Policy":"no-referrer"})
+
+
+@app.get("/api/library")
+def get_library(q: str = Query(default="", max_length=200),
+                source: str = Query(default="", max_length=30),
+                sort: str = Query(default="recent", max_length=20),
+                page: int = Query(default=1, ge=1),
+                limit: int | None = Query(default=None, ge=1, le=50)):
+    return library.query_library(q, source, sort, page, limit)
+
+
+@app.get("/api/library/{track_id}/play")
+def play_cached(track_id: str):
+    if not library.cached(track_id):
+        raise HTTPException(404, "Audio file not found")
+    return FileResponse(library.ROOT / f"{track_id}.mp3", media_type="audio/mpeg",
+                        headers={"Cache-Control":"private, no-store"})
+
+
+@app.delete("/api/library/{track_id}")
+def delete_library_track(track_id: str, request: Request):
+    # This release is single-user. Remote deletion requires existing HTTP auth.
+    local = bool(request.client and request.client.host in {"127.0.0.1", "::1"})
+    if request.headers.get("X-MusicCatcher-Library") != "1" or not (local or (AUTH_USER and AUTH_PASSWORD)):
+        raise HTTPException(403, "Library deletion requires authorized access")
+    try:
+        removed = library.delete_cached(track_id)
+    except (ValueError, OSError):
+        raise HTTPException(409, "Could not remove track; close audio playback and retry")
+    if not removed:
+        raise HTTPException(404, "Audio file not found")
+    return {"deleted":True}
+
+
+@app.get("/api/library/{track_id}/download")
+def download_cached(track_id: str, filename: str | None = Query(default=None, max_length=180)):
+    info = library.cached(track_id)
+    if not info:
+        raise HTTPException(404, "Audio file not found")
+    try:
+        name = library.download_filename(filename) if filename is not None else library.filename_for(info)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return FileResponse(library.ROOT / f"{track_id}.mp3",
+                        media_type="audio/mpeg", filename=name,
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/youtube")
+def search_youtube(artist: str = Query(min_length=1, max_length=200),
+                   title: str = Query(min_length=1, max_length=200)):
+    try:
+        return discover(artist, title)
+    except Exception:
+        raise HTTPException(502, "YouTube discovery unavailable")
+
+
+
+from fastapi import Form
+from app.services.spotify import discover as spotify_discover
+
+
+@app.get("/api/spotify")
+def search_spotify(artist: str = Query(min_length=1, max_length=200),
+                   title: str = Query(min_length=1, max_length=200)):
+    try:
+        return spotify_discover(artist, title)
+    except Exception:
+        raise HTTPException(502, "Spotify discovery unavailable")
+
+
+from app.services import telegram_share, telegram_transport
+
+class SpotifyShareRequest(BaseModel):
+    artist: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+    track_id: str = Field(min_length=22, max_length=22)
+    authorized: bool
+
+@app.post("/api/telegram/share-spotify")
+def share_spotify(data: SpotifyShareRequest, request: Request):
+    if not telegram_transport.enabled() or not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Local Telegram mode required")
+    if request.headers.get("X-MusicCatcher-Share") != "1" or not data.authorized:
+        raise HTTPException(400, "Confirm authorized audio use before sending")
+    try:
+        telegram_share.track_url(data.track_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    try:
+        matches = spotify_discover(data.artist, data.title)
+    except Exception:
+        raise HTTPException(502, "Spotify catalog unavailable")
+    if not any(x.get("id")==data.track_id for x in matches.get("tracks", [])):
+        raise HTTPException(400, "Selected track is not an exact catalog match")
+    try:
+        return telegram_share.send_catalog_link(data.track_id)
+    except Exception as exc:
+        print("Telegram sharing failed:", type(exc).__name__, flush=True)
+        raise HTTPException(502, "Telegram could not confirm sending. Check the bot chat before retrying.")
+
+@app.post("/api/library/import", status_code=201)
+def import_audio(artist: str = Form(min_length=1, max_length=200),
+                 title: str = Form(min_length=1, max_length=200),
+                 authorized: bool = Form(...), audio: UploadFile = File(...)):
+    try:
+        if not authorized:
+            raise HTTPException(400, "Confirm that you may store this audio file")
+        if audio.size is not None and audio.size > library.MAX_BYTES:
+            raise HTTPException(413, "Audio file too large")
+        return library.import_mp3(audio.file, artist, title)
+    except FileExistsError as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    finally:
+        audio.file.close()
 
 
 app.mount(

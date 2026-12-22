@@ -1,316 +1,535 @@
-const button = document.querySelector('#record');
-const status = document.querySelector('#status');
-const result = document.querySelector('#result');
-button.onclick = async () => {
-  button.disabled = true; result.hidden = true;
-    ++searchSequence;
-    document.querySelector("#musicSources").replaceChildren();
-    document.querySelector("#musicSearchStatus").textContent =
-        "Waiting for recognition";
-  let stream, timer;
-  try {
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error('Microphone requires localhost or HTTPS and a supported browser.');
-    stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-            channelCount: 1
-        }
-    });
-    console.log("Microphone:", stream.getAudioTracks()[0].label);
-    console.log("Audio settings:", stream.getAudioTracks()[0].getSettings());
-    const recorder = new MediaRecorder(stream, {audioBitsPerSecond: 128000});
-    const chunks = [];
-    const blob = await new Promise((resolve,reject) => {
-      recorder.ondataavailable = e => {if(e.data.size) chunks.push(e.data);};
-      recorder.onerror = e => reject(e.error || Error('Recording failed'));
-      recorder.onstop = () => resolve(new Blob(chunks,{type:recorder.mimeType}));
-      recorder.start();
-      const start = performance.now();
-      status.textContent = 'Recording: 10 s';
-      timer = setInterval(() => {
-        const remaining = Math.max(0,10-Math.floor((performance.now()-start)/1000));
-        status.textContent = `Recording: ${remaining} s`;
-        if (!remaining && recorder.state === 'recording') recorder.stop();
-      },100);
-    });
-    clearInterval(timer); stream.getTracks().forEach(t=>t.stop());
-    let preview = document.querySelector("#audioPreview");
+"use strict";
+const $ = (id) => document.getElementById(id);
+let busy = false;
+let sequence = 0;
+let localSave = false;
+const record = $("record");
+const statusText = $("status");
 
-    if (!preview) {
-        preview = document.createElement("audio");
-        preview.id = "audioPreview";
-        preview.controls = true;
-        preview.style.width = "100%";
-        preview.style.marginTop = "20px";
-        status.after(preview);
-    }
-
-    if (preview.src.startsWith("blob:")) {
-        URL.revokeObjectURL(preview.src);
-    }
-
-    preview.src = URL.createObjectURL(blob);
-
-    console.log("Recording size:", blob.size);
-    console.log("Recording type:", blob.type);
-
-    status.textContent = "Recognizing...";
-    const form = new FormData(); form.append('audio',blob,'recording.audio');
-    const response = await fetch('/api/recognize',{method:'POST',body:form});
-    const data = await response.json();
-    if (!response.ok) throw Error(data.detail || 'Request failed');
-    status.textContent = data.matched ? 'Recognized!' : 'No match. Try again.';
-    if(data.matched){document.querySelector('#title').textContent=data.title;document.querySelector('#artist').textContent=data.artist;document.querySelector('#timing').textContent=`Recognition: ${data.seconds} s`;result.hidden=false; await searchRecognizedTrack(data);}
-  } catch(e){status.textContent=e.message;} finally {clearInterval(timer);stream?.getTracks().forEach(t=>t.stop());button.disabled=false;}
-};
-
-
-
-const downloadPanel = document.createElement("section");
-
-downloadPanel.innerHTML = `
-    <h3>Download MP3</h3>
-
-    <label for="mp3Quality">Audio Quality</label>
-
-    <select id="mp3Quality">
-        <option value="original">Original</option>
-        <option value="192">192 kbps</option>
-        <option value="256">256 kbps</option>
-        <option value="320">320 kbps</option>
-    </select>
-
-    <button id="downloadDemo" class="download-button">
-        Test MP3 Download
-    </button>
-
-    <p id="downloadStatus">
-        Test track: SoundHelix - Song 1
-    </p>
-`;
-
-document.querySelector("main").appendChild(downloadPanel);
-
-document.querySelector("#downloadDemo").onclick = () => {
-    const quality = document.querySelector("#mp3Quality").value;
-
-    document.querySelector("#downloadStatus").textContent =
-        "Preparing test file...";
-
-    window.location.href =
-        "/api/download/demo?quality=" +
-        encodeURIComponent(quality);
-};
-
-
-
-
-const musicSearchPanel = document.createElement("section");
-
-musicSearchPanel.innerHTML = `
-    <h3>Music Search</h3>
-    <p id="musicSearchStatus">Waiting for recognition</p>
-    <div id="musicSources"></div>
-
-    <button
-        id="testJamendo"
-        class="download-button"
-        type="button">
-        Test Jamendo Search
-    </button>
-`;
-
-document.querySelector("main").appendChild(musicSearchPanel);
-
-document.querySelector("#testJamendo").onclick = async () => {
-    await searchRecognizedTrack({
-        artist: "TriFace",
-        title: "Apologies"
-    }, true);
-};
-
-let searchSequence = 0;
-
-async function searchRecognizedTrack(track, isTest = false) {
-
-    const requestId = ++searchSequence;
-    const panel = document.querySelector("#musicSources");
-    const info = document.querySelector("#musicSearchStatus");
-
-    panel.replaceChildren();
-
-    const alternatives = isTest
-        ? null
-        : renderAlternativeSources(panel, track);
-
-    const prefix = isTest ? "Test: " : "";
-
-    info.textContent =
-        prefix + "Searching for " +
-        track.artist + " - " + track.title;
-
+function setBusy(value) {
+  busy = value;
+  record.disabled = value;
+  $("manualButton").disabled = value;
+}
+async function api(path, options = {}) {
+  const response = await fetch(path, {cache: "no-store", ...options});
+  if (!response.ok) {
+    let message = "Request failed (" + response.status + ")";
+    try { message = (await response.json()).detail || message; } catch (_) {}
+    throw new Error(typeof message === "string" ? message : "Request failed");
+  }
+  return response.json();
+}
+const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+function detail(text) {
+  const p = document.createElement("p");
+  p.className = "detail"; p.textContent = text;
+  return p;
+}
+function link(text, href, className = "download-button") {
+  const a = document.createElement("a");
+  a.className = className;
+  a.textContent = text; a.href = href;
+  if (href.startsWith("/api/library/")) a.download = "";
+  else { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+  return a;
+}
+function formatSize(bytes) {
+  return (bytes / 1048576).toFixed(1) + " MiB";
+}
+function fileDetail(file) {
+  return [file.provider, file.delivery === "Telegram" ? "via Telegram" : "", file.bitrate ? Math.round(file.bitrate / 1000) + " kbps" : "MP3",
+    file.sample_rate ? file.sample_rate / 1000 + " kHz" : "", formatSize(file.size),
+    file.converted ? "Converted from source" : "Original MP3"].filter(Boolean).join(" · ");
+}
+// Browsers do not expose the local download path or a completion event for
+// a normal attachment. Report the requested filename and browser destination.
+const saveDialog = $("saveDialog");
+let activeSave = null;
+let saveTimer = null;
+function clearSaveTimer() {
+  if (saveTimer !== null) clearInterval(saveTimer);
+  saveTimer = null;
+}
+function proposedName(file) {
+  let stem = (file.artist + " - " + file.title).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
+  stem = [...stem].slice(0, 176).join("");
+  while (new TextEncoder().encode(stem + ".mp3").length > 240) stem = [...stem].slice(0,-1).join("");
+  return (stem.replace(/[. ]+$/, "") || "track") + ".mp3";
+}
+function validatedName(value) {
+  let name = value.trim();
+  if (!/\.mp3$/i.test(name)) name += ".mp3";
+  const stem = name.slice(0,-4);
+  if (!stem.replace(/[. ]/g,"") || /[. ]$/.test(stem) ||
+      /[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) ||
+      /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])$/i.test(stem.split(".")[0].trim()) ||
+      name.length > 180 || new TextEncoder().encode(name).length > 240) {
+    throw Error("Enter a valid MP3 filename (up to 180 characters).");
+  }
+  return name;
+}
+function openSave(file, browserOnly = false) {
+  if (activeSave || saveDialog.open) return Promise.resolve(false);
+  $("saveFilename").value = proposedName(file);
+  $("saveFilename").setCustomValidity("");
+  $("saveTrack").textContent = file.artist + " — " + file.title;
+  $("saveNotice").hidden = true;
+  $("confirmSave").disabled = false; $("cancelSave").disabled = false;
+  $("saveFilename").disabled = false;
+  $("saveCountdown").textContent = "Automatic save in 5 seconds";
+  let resolve;
+  const result = new Promise(r => { resolve = r; });
+  activeSave = {file, resolve, browserOnly};
+  saveDialog.showModal();
+  // Focus the button rather than automatically opening the phone keyboard.
+  $("confirmSave").focus();
+  const deadline = performance.now() + 5000;
+  saveTimer = setInterval(() => {
+    const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+    $("saveCountdown").textContent = "Automatic save in " + seconds + " seconds";
+    if (seconds === 0) { clearSaveTimer(); beginSave(); }
+  }, 100);
+  return result;
+}
+function finishSave(success) {
+  clearSaveTimer();
+  const current = activeSave;
+  activeSave = null;
+  if (saveDialog.open) saveDialog.close();
+  if (current) current.resolve(success);
+}
+async function beginSave() {
+  if (!activeSave || activeSave.saving) return;
+  let name;
+  try { name = validatedName($("saveFilename").value); }
+  catch (error) {
+    clearSaveTimer();
+    $("saveCountdown").textContent = error.message;
+    return;
+  }
+  if (localSave && !activeSave.browserOnly && activeSave.file.id) {
+    clearSaveTimer();
+    activeSave.saving = true;
+    $("confirmSave").disabled = true; $("cancelSave").disabled = true; $("saveFilename").disabled = true;
+    $("saveCountdown").textContent = "Saving…";
     try {
-        const params = new URLSearchParams({
-            artist: track.artist || "",
-            title: track.title || ""
-        });
-
-        const response = await fetch(
-            "/api/search?" + params.toString(),
-            {cache: "no-store"}
-        );
-
-        const data = await response.json();
-
-        if (requestId !== searchSequence) {
-            return;
-        }
-
-        console.log("Search response:", data);
-
-        if (!response.ok) {
-            throw new Error(data.detail || "Search failed");
-        }
-
-        if (data.status === "provider_not_configured") {
-            info.textContent = "Jamendo Client ID not configured.";
-            return;
-        }
-
-        if (!data.sources || data.sources.length === 0) {
-            info.textContent = "No downloadable match for " + track.artist + " - " + track.title;
-            return;
-        }
-
-        info.textContent =
-            prefix + "Found " + data.sources.length + " source(s)";
-
-        for (const source of data.sources) {
-
-            const title = document.createElement("p");
-
-            title.textContent =
-                source.artist + " - " + source.title;
-
-            panel.insertBefore(title, alternatives);
-
-            const downloadButton = document.createElement("button");
-
-            downloadButton.type = "button";
-            downloadButton.className = "download-button";
-
-            downloadButton.textContent =
-                "Download MP3 - " + source.provider;
-
-            downloadButton.onclick = () => {
-                window.location.assign(source.url);
-            };
-
-            panel.insertBefore(downloadButton, alternatives);
-        }
-
+      const saved = await api("/api/library/" + encodeURIComponent(activeSave.file.id) + "/save-local",
+        {method:"POST", headers:{"Content-Type":"application/json","X-MusicCatcher-Save":"1"}, body:JSON.stringify({filename:name})});
+      $("saveNotice").textContent = "Saved: " + saved.path;
+      $("saveNotice").hidden = false;
+      finishSave(true);
+      return;
     } catch (error) {
-
-        if (requestId === searchSequence) {
-            info.textContent = "Search error: " + error.message;
-        }
-
-        console.error("Music search error:", error);
+      $("saveCountdown").textContent = error.message;
+      activeSave.saving = false;
+      $("confirmSave").disabled = false; $("cancelSave").disabled = false; $("saveFilename").disabled = false;
+      return;
     }
+  }
+  const url = activeSave.file.url + "?" + new URLSearchParams({filename: name});
+  const a = link("Download " + name, url);
+  a.download = name;
+  const notice = $("saveNotice");
+  notice.replaceChildren(document.createTextNode("Download requested: " + name + ". Check your browser's Downloads or Files folder. If it did not start, use the link below."));
+  notice.append(a); notice.hidden = false;
+  finishSave(true);
+  a.click();
 }
-
-
-const diagnosticsEnabled =
-    new URLSearchParams(window.location.search)
-        .get("debug") === "1";
-
-if (!diagnosticsEnabled) {
-    downloadPanel.style.display = "none";
-    document.querySelector("#testJamendo").style.display = "none";
+$("saveFilename").addEventListener("input", () => {
+  clearSaveTimer();
+  $("saveCountdown").textContent = "Name changed. Tap Save MP3 when ready.";
+});
+$("saveForm").addEventListener("submit", event => { event.preventDefault(); beginSave(); });
+$("cancelSave").addEventListener("click", () => finishSave(false));
+saveDialog.addEventListener("cancel", event => { event.preventDefault(); if (!activeSave?.saving) finishSave(false); });
+function saveControl(file, label = "Save MP3 to device") {
+  const button = document.createElement("button");
+  button.className = "download-button";
+  button.type = "button";
+  button.textContent = label;
+  button.addEventListener("click", () => openSave(file));
+  return button;
 }
-
-
-function renderAlternativeSources(panel, track) {
-
-    const section = document.createElement("div");
-    section.className = "alternative-sources";
-
-    const heading = document.createElement("h3");
-    heading.textContent = "Alternative Music Sources";
-
-    section.appendChild(heading);
-
-    const trackName = `${track.artist} - ${track.title}`;
-    const query = encodeURIComponent(
-        `${track.artist} ${track.title}`
-    );
-
-    const providers = [
-        {
-            name: "Bandcamp",
-            description: "Free or purchased music files",
-            url: "https://bandcamp.com/search?q=" + query
-        },
-        {
-            name: "Beatport",
-            description: "Purchase high-quality music",
-            url: "https://www.beatport.com/search?q=" + query
-        },
-        {
-            name: "SoundCloud",
-            description: "Listen or find artist-enabled downloads",
-            url: "https://soundcloud.com/search/sounds?q=" + query
-        },
-        {
-            name: "Ektoplazm",
-            description: "Search free psytrance releases",
-            url: "https://www.google.com/search?q=" +
-                encodeURIComponent("site:ektoplazm.com " + trackName)
-        },
-        {
-            name: "YouTube",
-            description: "Find the matching music video",
-            url: "https://www.youtube.com/results?search_query=" + query
-        }
-    ];
-
-    for (const provider of providers) {
-
-        const link = document.createElement("a");
-        link.className = "provider-link";
-        link.href = provider.url;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-
-        const name = document.createElement("strong");
-        name.textContent = provider.name;
-
-        const description = document.createElement("small");
-        description.textContent = provider.description;
-
-        link.append(name, description);
-        section.appendChild(link);
+function showTrack(track, label) {
+  $("result").hidden = false;
+  $("resultLabel").textContent = label;
+  $("title").textContent = track.title; $("artist").textContent = track.artist;
+  $("timing").textContent = track.seconds != null ? "Recognized in " + track.seconds + " s" : "";
+  $("jobPanel").hidden = false;
+  $("musicSources").replaceChildren();
+  $("alternatives").replaceChildren(); $("alternatives").hidden = true;
+  $("jobProgress").hidden = true;
+  $("spotifyPanel").replaceChildren(); $("spotifyPanel").hidden = true;
+}
+async function renderAlternatives(track, requestId) {
+  const panel = $("alternatives");
+  panel.hidden = false;
+  const query = encodeURIComponent(track.artist + " " + track.title);
+  panel.replaceChildren(detail("Explore other sources. Playback is not a file download."),
+    link("Find on Bandcamp", "https://bandcamp.com/search?q=" + query, "provider-link"),
+    link("Find on Beatport", "https://www.beatport.com/search?q=" + query, "provider-link"),
+    link("Search YouTube (watch)", "https://www.youtube.com/results?search_query=" + query, "provider-link"));
+  try {
+    const p = new URLSearchParams({artist: track.artist, title: track.title});
+    const data = await api("/api/youtube?" + p);
+    if (requestId !== sequence || data.status !== "ok") return;
+    for (const video of data.videos || []) {
+      if (!/^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/.test(video.url)) continue;
+      panel.append(link("Watch: " + video.title + " · " + video.channel, video.url, "provider-link"));
     }
-
-    const copyButton = document.createElement("button");
-
-    copyButton.type = "button";
-    copyButton.className = "download-button";
-    copyButton.textContent = "Copy Artist and Track";
-
-    copyButton.onclick = async () => {
+  } catch (_) { /* manual discovery links remain available */ }
+}
+async function renderSpotify(track, requestId) {
+  const panel = $("spotifyPanel");
+  panel.hidden = false;
+  const fallback = "https://open.spotify.com/search/" + encodeURIComponent(track.artist + " " + track.title);
+  panel.replaceChildren(detail("Spotify track links. Send a selected match to Telegram in local Telegram mode."),
+    link("Search Spotify", fallback, "provider-link"));
+  try {
+    const p = new URLSearchParams({artist: track.artist, title: track.title});
+    const data = await api("/api/spotify?" + p);
+    if (requestId !== sequence) return;
+    if (data.status === "unavailable") {
+      panel.append(detail("Free catalog temporarily unavailable. Use Search Spotify."));
+      return;
+    }
+    if (data.status !== "ok") return;
+    for (const candidate of data.tracks || []) {
+      if (!/^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]{22}$/.test(candidate.url)) continue;
+      panel.append(link(candidate.artist + " — " + candidate.title +
+        (candidate.album ? " · " + candidate.album : ""), candidate.url, "provider-link"));
+      const send = document.createElement("button");
+      send.type = "button"; send.className = "primary";
+      send.textContent = "Send Spotify link to Telegram";
+      const message = detail("");
+      send.addEventListener("click", async () => {
+        if (!window.confirm("Send this exact Spotify link to DeezLoad? Confirm you have permission to obtain the audio file. Only the link will be sent.")) return;
+        send.disabled = true; message.textContent = "Sending link to Telegram…";
         try {
-            await navigator.clipboard.writeText(trackName);
-            copyButton.textContent = "Copied!";
-        } catch {
-            copyButton.textContent = "Unable to copy";
-        }
-    };
-
-    section.appendChild(copyButton);
-    panel.appendChild(section);
-
-    return section;
+          const result = await api("/api/telegram/share-spotify", {method:"POST",
+            headers:{"Content-Type":"application/json","X-MusicCatcher-Share":"1"},
+            body:JSON.stringify({artist:track.artist,title:track.title,track_id:candidate.id,authorized:true})});
+          message.textContent = result.status === "sent" ? "Spotify link sent. Open Telegram to review the response." : "Sending not confirmed.";
+        } catch(error) { message.textContent = error.message; }
+        finally { send.disabled = false; }
+      });
+      panel.append(send, message);
+    }
+    if (!data.tracks.length) panel.append(detail("No exact Spotify link in the available catalog. Search Spotify to find the track."));
+  } catch (_) { /* the manual search link remains available */ }
 }
+// A release must be approved explicitly; dismissing or timing out always rejects.
+const albumDialog = $("albumDialog");
+let albumDecision = null;
+function finishAlbumDecision(approved) {
+  if (!albumDecision) return;
+  const current = albumDecision;
+  albumDecision = null;
+  clearTimeout(current.timer);
+  if (albumDialog.open) albumDialog.close();
+  current.resolve(approved === true);
+}
+function openAlbumDialog(track, job) {
+  if (albumDecision || albumDialog.open) return Promise.resolve(false);
+  const candidate = job.candidate || {};
+  $("albumOriginalTrack").textContent = [track.artist, track.title].filter(Boolean).join(" — ");
+  $("albumOriginalName").textContent = job.recognized_album || "Unknown album";
+  $("albumFoundTrack").textContent = [candidate.artist, candidate.title].filter(Boolean).join(" — ") || "Matching track";
+  $("albumFoundName").textContent = candidate.album || "Unknown album";
+  const spotifyLink = $("albumSpotifyLink");
+  const safeUrl = /^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]{22}$/.test(candidate.url || "");
+  spotifyLink.hidden = !safeUrl;
+  if (safeUrl) spotifyLink.href = candidate.url;
+  else spotifyLink.removeAttribute("href");
+
+  return new Promise(resolve => {
+    albumDecision = {resolve, timer: setTimeout(() => finishAlbumDecision(false), 165000)};
+    try {
+      albumDialog.showModal();
+      $("albumDecline").focus();
+    } catch (_) {
+      finishAlbumDecision(false);
+    }
+  });
+}
+$("albumDecline").addEventListener("click", () => finishAlbumDecision(false));
+$("albumApprove").addEventListener("click", () => finishAlbumDecision(true));
+albumDialog.addEventListener("cancel", e => {
+  e.preventDefault();
+  finishAlbumDecision(false);
+});
+albumDialog.addEventListener("close", () => {
+  if (!albumDialog.open) finishAlbumDecision(false);
+});
+
+const botSetup = $("botSetup");
+const SETTINGS_KEY = "musiccatcher.botSettings.v1";
+let botSettings = null;
+let sourcePriority = "spotify";
+let sourceFallback = true;
+try {
+  const prefs = JSON.parse(localStorage.getItem("musiccatcher.sourcePriority.v1"));
+  if (["spotify","youtube","automatic"].includes(prefs?.priority)) sourcePriority = prefs.priority;
+  if (typeof prefs?.fallback === "boolean") sourceFallback = prefs.fallback;
+} catch (_) {}
+function selectedPriority() {
+  return document.querySelector('input[name="sourcePriority"]:checked')?.value || "spotify";
+}
+function previewSourceOrder() {
+  const priority=selectedPriority(), fallback=$("setupFallback").checked;
+  const enabled=[];
+  if ($("setupDeez").checked) enabled.push("Spotify");
+  if ($("setupScdl").checked) enabled.push("YouTube");
+  if (priority==="youtube") enabled.reverse();
+  let text=enabled.length ? (priority==="automatic" && enabled.length===2 ? "Smart selection based on metadata" : (fallback?enabled.join(" → "):enabled[0])) : "No Telegram sources enabled.";
+  if (enabled.length && !fallback) text += " · No automatic fallback";
+  $("setupOrder").textContent=text;
+}
+for(const field of [$("setupDeez"),$("setupScdl"),$("setupFallback"),...document.querySelectorAll('input[name="sourcePriority"]')])
+  field.addEventListener("change",previewSourceOrder);
+try {
+  const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY));
+  if (Array.isArray(saved)) botSettings = saved.filter(b => ["deezload","scdlbot"].includes(b));
+} catch (_) {}
+function refreshBotPermission() {
+  $("authorizedBot").disabled = !botSettings?.length;
+  if (!botSettings?.length) $("authorizedBot").checked = false;
+}
+function showBotSetup() {
+  $("setupDeez").checked = !!botSettings?.includes("deezload");
+  $("setupScdl").checked = !!botSettings?.includes("scdlbot");
+  document.querySelector('input[name="sourcePriority"][value="'+sourcePriority+'"]').checked=true;
+  $("setupFallback").checked=sourceFallback;
+  previewSourceOrder();
+  if (!botSetup.open) botSetup.showModal();
+}
+$("botSettings").addEventListener("click", showBotSetup);
+$("setupCancel").addEventListener("click", () => botSetup.close());
+$("setupSave").addEventListener("click", () => {
+  botSettings = [];
+  if ($("setupDeez").checked) botSettings.push("deezload");
+  if ($("setupScdl").checked) botSettings.push("scdlbot");
+  sourcePriority=selectedPriority();
+  sourceFallback=$("setupFallback").checked;
+  try {
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(botSettings));
+    localStorage.setItem("musiccatcher.sourcePriority.v1",JSON.stringify({priority:sourcePriority,fallback:sourceFallback}));
+  } catch (_) {}
+  refreshBotPermission();
+  botSetup.close();
+});
+async function searchRecognizedTrack(track) {
+  const requestId = ++sequence;
+  const authorized = !$("botPermission").hidden && $("authorizedBot").checked && !!botSettings?.length;
+  if (!authorized) renderSpotify(track, requestId);
+  const info = $("musicSearchStatus");
+  const progress = $("jobProgress");
+  const auto = $("autoSave").checked;
+  info.textContent = authorized ? "Searching preferred source…" : "Finding an exact downloadable match…";
+  try {
+    const started = await api("/api/jobs", {method: "POST", headers: {"Content-Type": "application/json", "X-MusicCatcher-Share":"1"},
+      body: JSON.stringify({artist: track.artist, title: track.title, authorized, bots: authorized ? botSettings : [], priority: sourcePriority, fallback: sourceFallback, album: track.album || null, shazam_id: track.track_id ? String(track.track_id) : null})});
+    // One status request at a time. A job can continue if the phone backgrounds the tab.
+    for (let elapsed = 0; elapsed < 900; elapsed += 2) {
+      const job = await api("/api/jobs/" + encodeURIComponent(started.id));
+      if (requestId !== sequence) return;
+      if (job.state === "album_confirmation" && job.album_approved === undefined) {
+        const approved = await openAlbumDialog(track, job);
+        if (requestId !== sequence) return;
+        await api("/api/jobs/" + encodeURIComponent(job.id) + "/album-decision", {
+          method: "POST", headers: {"Content-Type":"application/json", "X-MusicCatcher-Share":"1"},
+          body: JSON.stringify({approved})
+        });
+        await sleep(1000);
+        continue;
+      }
+      if (job.state === "ready") {
+        const file = job.file;
+        info.textContent = job.cached ? "Found in your saved music." : "MP3 ready.";
+        progress.hidden = true;
+        const a = saveControl(file);
+        $("musicSources").replaceChildren(detail(fileDetail(file)), a);
+        if (auto) await openSave(file);
+        loadLibrary();
+        return;
+      }
+      if (job.state === "no_match" || job.state === "failed") {
+        progress.hidden = true;
+        info.textContent = job.message || "Download unavailable.";
+        await renderAlternatives(track, requestId);
+        return;
+      }
+      const labels = {spotify_search: "Searching Spotify…", youtube_search: "Searching YouTube…", video_conversion: "Preparing authorized YouTube MP3…", queued: "Waiting in download queue…", searching: "Finding the exact track…",
+        downloading: (job.delivery === "Telegram" ? "Checking source from " : "Downloading from ") + (job.provider || "provider") + "…", telegram_waiting: "Telegram: waiting for audio…", telegram_receiving: "Telegram: receiving MP3…", converting: "Converting audio to MP3…"};
+      info.textContent = labels[job.state] || job.state;
+      if (job.source_url && /^https:\/\/(open\.spotify\.com\/track\/[A-Za-z0-9]{22}|www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11})$/.test(job.source_url)) {
+        $("spotifyPanel").hidden = false;
+        $("spotifyPanel").replaceChildren(link("Selected track link", job.source_url, "provider-link"));
+      }
+      progress.hidden = false;
+      if (job.state === "downloading" && job.total > 0) {
+        progress.max = job.total; progress.value = job.bytes || 0;
+        info.textContent += " " + Math.min(100, Math.floor(100 * job.bytes / job.total)) + "%";
+      } else {
+        progress.removeAttribute("value");
+        if (job.state === "downloading") info.textContent += " " + formatSize(job.bytes || 0);
+      }
+      await sleep(2000);
+    }
+    info.textContent = "Still processing. Refresh your saved music later.";
+  } catch (error) {
+    if (requestId === sequence) { info.textContent = error.message; await renderAlternatives(track, requestId); }
+  } finally { progress.hidden = true; }
+}
+record.addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  $("result").hidden = true;
+  let stream;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Error("Microphone requires HTTPS or localhost.");
+    statusText.textContent = "Waiting for microphone…";
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1}});
+    const track = await recognizeWithin({
+      stream,
+      onTick: (seconds, pending, recording) => {
+        statusText.textContent = (!recording ? "Identifying" : pending ? "Listening & identifying" : "Listening") + " · " + seconds + " s left";
+      },
+      onSample: blob => {
+        if (new URLSearchParams(location.search).get("debug") === "1") {
+          const preview = $("audioPreview");
+          if (preview.src.startsWith("blob:")) URL.revokeObjectURL(preview.src);
+          preview.src = URL.createObjectURL(blob); preview.hidden = false;
+        }
+      },
+      request: async (blob, signal, remainingMs) => {
+        const form = new FormData(); form.append("audio", blob, "recording.audio");
+        const budget = Math.max(1, Math.min(8, Math.floor(remainingMs / 1000)));
+        return api("/api/recognize?budget_seconds=" + budget, {method: "POST", body: form, signal});
+      }
+    });
+    if (!track.matched) {
+      statusText.textContent = track.completed === 0 && track.errors
+        ? "No song identified in 30 seconds. Recognition service unavailable; try again."
+        : "No song identified in 30 seconds. Try again.";
+      return;
+    }
+    statusText.textContent = "Song identified";
+    $("artistInput").value = track.artist || ""; $("titleInput").value = track.title || "";
+    showTrack(track, "Recognized track");
+    await searchRecognizedTrack(track);
+  } catch (error) { statusText.textContent = error.message; }
+  finally { stream?.getTracks().forEach(t => t.stop()); setBusy(false); }
+});
+$("manualSearch").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (busy) return;
+  const artist = $("artistInput").value.trim(), title = $("titleInput").value.trim();
+  if (!artist || !title) return;
+  setBusy(true);
+  try { showTrack({artist, title}, "Manual search"); await searchRecognizedTrack({artist, title}); }
+  finally { setBusy(false); }
+});
+let libraryPage = 1, libraryRequest = 0, librarySearchTimer;
+let selectedLibraryTrack = null, playingLibraryId = null, deletingLibrary = false;
+const trackDialog = $("libraryTrackDialog");
+function libraryButton(symbol,label,handler) {
+  const button=document.createElement("button"); button.type="button";
+  button.className="lib-icon"; button.textContent=symbol;
+  button.title=label; button.setAttribute("aria-label",label);
+  button.addEventListener("click",handler); return button;
+}
+function stopLibrary() {
+  const audio=$("libraryAudio"); audio.pause(); audio.removeAttribute("src"); audio.load();
+  playingLibraryId=null; $("libraryPlayer").hidden=true;
+}
+function playLibrary(file) {
+  stopLibrary(); playingLibraryId=file.id;
+  $("libraryPlaying").textContent=file.artist+" — "+file.title;
+  $("libraryPlayer").hidden=false;
+  const audio=$("libraryAudio"); audio.src="/api/library/"+encodeURIComponent(file.id)+"/play";
+  audio.play().catch(()=>{$("libraryStatus").textContent="Tap Play in the audio player.";});
+}
+function showLibraryActions(file) {
+  selectedLibraryTrack=file;
+  $("libraryTrackTitle").textContent=file.title;
+  const seconds=Math.max(0, Math.round(Number(file.duration)||0));
+  $("libraryTrackDetails").textContent=file.artist+" · "+fileDetail(file)+" · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+  const source=$("libraryOpenSource");
+  const url=file.source_url||"";
+  const valid=/^https:\/\/(?:open\.spotify\.com\/track\/[A-Za-z0-9]{22}|www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11})$/.test(url);
+  source.hidden=!valid; $("librarySourceMissing").hidden=valid;
+  if(valid) source.href=url; else source.removeAttribute("href");
+  $("libraryTrackActions").hidden=false; $("libraryDeleteConfirm").hidden=true;
+  $("libraryActionStatus").textContent=""; trackDialog.showModal();
+}
+$("libraryStop").addEventListener("click",stopLibrary);
+$("libraryTrackClose").addEventListener("click",()=>{if(!deletingLibrary)trackDialog.close();});
+trackDialog.addEventListener("cancel", event=>{if(deletingLibrary)event.preventDefault();});
+$("libraryPlay").addEventListener("click",()=>{trackDialog.close();playLibrary(selectedLibraryTrack);});
+$("librarySave").addEventListener("click",()=>{trackDialog.close();openSave(selectedLibraryTrack,true);});
+$("libraryDelete").addEventListener("click",()=>{$("libraryTrackActions").hidden=true;$("libraryDeleteConfirm").hidden=false;});
+$("libraryDeleteNo").addEventListener("click",()=>{$("libraryTrackActions").hidden=false;$("libraryDeleteConfirm").hidden=true;$("libraryActionStatus").textContent="";});
+$("libraryDeleteYes").addEventListener("click",async()=>{
+  if(deletingLibrary||!selectedLibraryTrack)return;
+  deletingLibrary=true;
+  for(const id of ["libraryDeleteYes","libraryDeleteNo","libraryTrackClose"])$(id).disabled=true;
+  try {
+    const id=selectedLibraryTrack.id;
+    if(playingLibraryId===id)stopLibrary();
+    await api("/api/library/"+encodeURIComponent(id),{method:"DELETE",headers:{"X-MusicCatcher-Library":"1"}});
+    trackDialog.close(); await loadLibrary();
+  } catch(error){$("libraryActionStatus").textContent=error.message;}
+  finally{deletingLibrary=false;for(const id of ["libraryDeleteYes","libraryDeleteNo","libraryTrackClose"])$(id).disabled=false;}
+});
+async function loadLibrary() {
+  const request=++libraryRequest;
+  const panel=$("libraryItems");
+  $("libraryStatus").textContent="Loading library…";
+  try {
+    const query=new URLSearchParams({q:$("librarySearch").value.trim(),source:$("librarySource").value,
+      sort:$("librarySort").value,page:String(libraryPage),limit:$("libraryLimit").value});
+    const result=await api("/api/library?"+query);
+    if(request!==libraryRequest)return;
+    libraryPage=result.page;
+    $("libraryTrackCount").textContent=result.total.toLocaleString();
+    $("libraryArtistCount").textContent=Number.isFinite(result.artist_count)?result.artist_count.toLocaleString():"—";
+    $("libraryTotalSize").textContent=Number.isFinite(result.total_bytes)?
+      (result.total_bytes>=1073741824?(result.total_bytes/1073741824).toFixed(1)+" GB":(result.total_bytes/1048576).toFixed(1)+" MB"):"—";
+    panel.replaceChildren();
+    $("libraryStatus").textContent=result.total===0?"No saved music yet.":result.filtered_total+" of "+result.total+" tracks";
+    $("libraryPage").textContent=result.page+" / "+result.pages;
+    $("libraryPrev").disabled=result.page<=1; $("libraryNext").disabled=result.page>=result.pages;
+    for(const file of result.tracks){
+      const item=document.createElement("div");item.className="lib-row";
+      const copy=document.createElement("div");copy.className="lib-copy";
+      const title=document.createElement("h3");title.textContent=file.title; title.title=file.title;
+      const artist=document.createElement("div");artist.className="lib-artist";artist.textContent=file.artist;artist.title=file.artist;
+      const meta=document.createElement("div");meta.className="lib-meta";
+      const badge=document.createElement("span");badge.className="lib-badge";badge.dataset.source=file.source;badge.textContent=file.source;
+      meta.append(badge,document.createTextNode(formatSize(file.size)));
+      copy.append(title,artist,meta);
+      const artwork=document.createElement("span"); artwork.className="lib-artwork";
+      artwork.setAttribute("aria-hidden","true"); artwork.textContent="♫";
+      item.append(artwork,copy,libraryButton("↓","Save MP3 to this device: "+file.title,()=>openSave(file,true)),
+        libraryButton("⋯","More actions: "+file.title,()=>showLibraryActions(file)));
+      panel.append(item);
+    }
+    if(!result.tracks.length&&result.total)panel.append(detail("No matching tracks."));
+  }catch(error){if(request===libraryRequest){$("libraryStatus").textContent=error.message;}}
+}
+$("refreshLibrary").addEventListener("click",loadLibrary);
+$("librarySearch").addEventListener("input",()=>{libraryPage=1;++libraryRequest;clearTimeout(librarySearchTimer);librarySearchTimer=setTimeout(loadLibrary,250);});
+for(const id of ["librarySource","librarySort","libraryLimit"])$(id).addEventListener("change",()=>{libraryPage=1;loadLibrary();});
+$("libraryPrev").addEventListener("click",()=>{libraryPage=Math.max(1,libraryPage-1);loadLibrary();});
+$("libraryNext").addEventListener("click",()=>{libraryPage++;loadLibrary();});
+loadLibrary();
+
+api("/api/mode").then(mode => {
+  $("botPermission").hidden = !mode.telegram;
+  $("botSettings").hidden = !mode.telegram;
+  localSave = !!mode.local_save;
+  refreshBotPermission();
+  if (mode.telegram && botSettings === null) showBotSetup();
+}).catch(() => {});

@@ -20,3 +20,10 @@ recognition_result.json
 cloudflared.exe
 .vscode/
 .idea/
+
+music_library/
+
+# Local authentication state must never enter Git
+*.session
+*.session-journal
+browser_profile/

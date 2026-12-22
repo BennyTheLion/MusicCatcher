@@ -18,6 +18,16 @@ services:
       MUSICCATCHER_PASSWORD: "${MUSICCATCHER_PASSWORD:?Required}"
       JAMENDO_CLIENT_ID: "${JAMENDO_CLIENT_ID:-}"
       TZ: Asia/Jerusalem
+      AUDIUS_API_KEY: "${AUDIUS_API_KEY:-}"
+      SPOTIFY_CLIENT_ID: "${SPOTIFY_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_SECRET: "${SPOTIFY_CLIENT_SECRET:-}"
+      YOUTUBE_API_KEY: "${YOUTUBE_API_KEY:-}"
+      MUSICCATCHER_LIBRARY_DIR: /data/music-library
+      MUSICCATCHER_MAX_AUDIO_BYTES: "${MUSICCATCHER_MAX_AUDIO_BYTES:-367001600}"
+      MUSICCATCHER_MAX_LIBRARY_BYTES: "${MUSICCATCHER_MAX_LIBRARY_BYTES:-2147483648}"
+
+    volumes:
+      - musiccatcher-library:/data/music-library
 
     mem_limit: 1g
     cpus: 1.0
@@ -41,3 +51,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  musiccatcher-library:
