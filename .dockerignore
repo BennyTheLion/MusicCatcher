@@ -24,3 +24,4 @@ music_library/
 *.session
 *.session-journal
 browser_profile/
+.env*
