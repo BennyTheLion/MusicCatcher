@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121621">
+<title>MusicCatcher | יכולות המערכת</title>
+<style>
+:root{color-scheme:dark;--bg:#10141d;--panel:#1b2230;--line:#353e50;--text:#f5f7ff;--muted:#b5c0d2;--violet:#c3b3ff;--green:#83e6b4;--blue:#8bc8ff;--amber:#ffd18a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.65 system-ui,Arial,sans-serif}
+main{width:min(100%,940px);margin:auto;padding:22px 18px 56px}
+a{color:var(--violet);text-decoration:none}a:hover{text-decoration:underline}a:focus-visible{outline:3px solid var(--violet);outline-offset:4px}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:0 0 20px;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:.01em}.mark{display:grid;place-items:center;width:38px;height:38px;border-radius:12px;background:#7156df;color:white;font-size:24px}
+.back{border:1px solid var(--line);border-radius:9px;padding:7px 14px;font-size:.9rem}
+.hero{padding:26px 0 20px}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.65rem,5vw,2.7rem);line-height:1.2;letter-spacing:-.035em;margin:8px 0 12px}h2{font-size:1.4rem;line-height:1.3;margin-bottom:7px}h3{font-size:1.04rem;line-height:1.45}
+.eyebrow{color:var(--violet);font-size:.85rem;font-weight:700}.lead,.sub{color:var(--muted)}.lead{max-width:68ch;font-size:1.05rem}.sub{font-size:.92rem}
+nav{display:flex;gap:9px;flex-wrap:wrap;margin:5px 0 24px}nav a{border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:.86rem;background:#19202c}
+section{margin:28px 0;scroll-margin-top:12px}.section-title{display:flex;align-items:center;gap:10px;margin-bottom:5px}.dot{flex:0 0 11px;height:11px;border-radius:50%;background:var(--green)}.telegram .dot{background:var(--blue)}.planned .dot{background:var(--violet)}
+.rows{display:grid;gap:8px;margin-top:15px}.feature{border:1px solid var(--line);background:var(--panel);border-radius:13px;padding:14px 16px;display:grid;grid-template-columns:1fr auto;gap:5px 14px;align-items:start}.feature p{color:var(--muted);font-size:.92rem;grid-column:1/-1}.tag{font-size:.76rem;font-weight:700;border-radius:6px;padding:3px 9px;white-space:nowrap;line-height:1.6}.ready{color:var(--green);background:#173b2c}.conditional{color:var(--amber);background:#42331f}.future{color:var(--violet);background:#31264d}.tg{color:var(--blue);background:#19364e}
+.notice{background:#22283b;border:1px solid #4c436b;border-radius:13px;padding:15px 17px;margin-top:16px}.notice strong{color:#e2d8ff}.notice p{color:var(--muted);font-size:.93rem}
+.benefits{display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:15px}.benefit{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:15px}.benefit p{color:var(--muted);font-size:.9rem;margin-top:4px}
+footer{border-top:1px solid var(--line);padding-top:17px;color:var(--muted);font-size:.88rem;margin-top:32px}
+@media(max-width:540px){main{padding:15px 13px 36px}.feature{padding:12px;grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}.tag{font-size:.68rem;padding:3px 6px}.benefits{grid-template-columns:1fr}}
+@media print{body{background:#fff;color:#111}.feature,.benefit,.notice{background:white;border-color:#bbb;break-inside:avoid}p,.lead,.sub,.feature p,.benefit p,.notice p,footer{color:#333}.tag{border:1px solid #aaa;color:#333;background:white}nav,.back{display:none}a,.eyebrow{color:#333}main{width:100%;padding:0}h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand" dir="ltr"><span class="mark" aria-hidden="true">♪</span> MusicCatcher</div>
+<a class="back" href="./">חזרה לאפליקציה</a>
+</header>
+<div class="hero">
+<p class="eyebrow">מדריך יכולות ושירותים</p>
+<h1>מה אפשר לעשות עם MusicCatcher?</h1>
+<p class="lead">לזהות שיר שמתנגן, למצוא את הגרסה המתאימה, לשמור מוזיקה ממקורות המאפשרים הורדה ולנהל את הקבצים שלך במקום אחד.</p>
+</div>
+<nav aria-label="ניווט במסמך"><a href="#basic">ללא טלגרם</a><a href="#telegram">עם טלגרם</a><a href="#accounts">חשבון וחיבור</a><a href="#benefits">יתרונות</a></nav>
+
+<section id="basic">
+<div class="section-title"><span class="dot" aria-hidden="true"></span><h2>פונקציות שלא דורשות טלגרם</h2></div>
+<p class="sub">זיהוי, חיפוש וניהול מוזיקה אינם תלויים בחיבור לחשבון טלגרם.</p>
+<div class="rows">
+<article class="feature"><h3>זיהוי שירים באמצעות <bdi>Shazam</bdi></h3><span class="tag ready">קיים</span><p>זיהוי שיר שמתנגן באמצעות המיקרופון; הצגת שם השיר והאמן כאשר נמצאה התאמה.</p></article>
+<article class="feature"><h3>חיפוש ידני לפי שם שיר ואמן</h3><span class="tag ready">קיים</span><p>איתור שיר גם כשאין אפשרות להשמיע אותו למיקרופון.</p></article>
+<article class="feature"><h3>חיפוש התאמות ב-<bdi>Spotify</bdi></h3><span class="tag ready">קיים</span><p>איתור קישורים לגרסאות מתאימות של ההקלטה. קישור לשיר אינו קובץ להורדה.</p></article>
+<article class="feature"><h3>חיפוש התאמות ב-<bdi>YouTube</bdi> ומקורות נוספים</h3><span class="tag ready">קיים</span><p>גישה לקישורי צפייה וחיפוש במקורות כגון Bandcamp ו-Beatport; חיפוש אינו מבטיח הורדת MP3.</p></article>
+<article class="feature"><h3>הורדה ממקורות מורשים, כגון <bdi>Audius</bdi> ו-<bdi>Jamendo</bdi></h3><span class="tag conditional">תלוי במקור</span><p>קבלת קובץ כאשר המקור מספק אפשרות הורדה מותרת ונמצאה התאמה תקינה לשיר.</p></article>
+<article class="feature"><h3>ספריית מוזיקה</h3><span class="tag ready">קיים</span><p>ריכוז שירים שנשמרו, חיפוש לפי שיר ואמן, סינון לפי מקור, מיון, נתוני נפח ומספר שירים ואמנים.</p></article>
+<article class="feature"><h3>ניגון, הורדה ומחיקה של קבצים מהספרייה</h3><span class="tag ready">קיים</span><p>גישה לשירים שכבר נשמרו, האזנה, שמירה במכשיר ובחירת שם קובץ. מחיקה דורשת הרשאה.</p></article>
+<article class="feature"><h3>שמירת MP3 אוטומטית</h3><span class="tag ready">קיים</span><p>כאשר קובץ זמין, מוצגת אפשרות שמירה לאחר חמש שניות, עם אפשרות שינוי שם או ביטול. בדפדפן ההורדה מתבצעת בהתאם להגדרות המכשיר.</p></article>
+<article class="feature"><h3>ייבוא קובצי MP3 מורשים</h3><span class="tag conditional">ממשק שירות קיים</span><p>שירות הייבוא תומך בקבצים שבבעלות המשתמש או שיש לו הרשאה לשמור; ממשק ייבוא מלא ללקוח אינו חלק מהגרסה הנוכחית.</p></article>
+</div>
+</section>
+
+<section id="telegram" class="telegram">
+<div class="section-title"><span class="dot" aria-hidden="true"></span><h2>פונקציות שדורשות טלגרם</h2></div>
+<p class="sub">מסלולי קבלת קבצים דרך שירותי Telegram תלויים בהגדרות, בהרשאות ובזמינות ספק צד שלישי.</p>
+<div class="rows">
+<article class="feature"><h3><bdi>DeezLoad / Spotify</bdi></h3><span class="tag tg">טלגרם</span><p>כאשר השירות מופעל וזמין, שליחת קישור להתאמה וקבלת קובץ מורשה מהבוט, בכפוף לאימות התאמתו.</p></article>
+<article class="feature"><h3><bdi>scdlbot / YouTube</bdi></h3><span class="tag tg">טלגרם</span><p>מסלול המבקש קובץ דרך הבוט לאחר איתור התאמה מתאימה ובהתאם להרשאת המשתמש וזמינות הבוט.</p></article>
+<article class="feature"><h3>בחירת סדר עדיפויות ומעבר לספק חלופי</h3><span class="tag tg">טלגרם</span><p>Spotify First, YouTube First או Smart Mode; אפשר לבטל את המעבר האוטומטי. הגדרות נשמרות גם כשיעד ההורדה אינו פעיל.</p></article>
+<article class="feature"><h3>חיפוש לפי שמות בשפות שונות</h3><span class="tag conditional">תלוי במסלול</span><p>ניסיון לאתר שמות חלופיים של שיר או אמן כשיש מידע מתאים, כדי לשפר את ההתאמה. במסלול הקטלוג האוטומטי הזמין כעת, השימוש בו קשור למסלול טלגרם.</p></article>
+<article class="feature"><h3>אישור גרסה או אלבום חלופי</h3><span class="tag tg">טלגרם</span><p>במסלול הקטלוג, כאשר האלבום שנמצא שונה מזה שזוהה, אפשר לאשר או לבטל לפני המשך הבקשה.</p></article>
+</div>
+<div class="notice"><strong>מצאנו שיר, אבל אין MP3?</strong><p>זיהוי השיר או מציאת קישור ב-Spotify אינם מבטיחים שקיים קובץ זמין להורדה. אם טלגרם אינו פעיל או שלא נמצא מקור מורשה מתאים, ניתן עדיין להציג את ההתאמה וקישורי ההאזנה או החיפוש. יש להוריד רק תוכן שיש למשתמש הרשאה להוריד.</p></div>
+</section>
+
+<section id="accounts" class="planned">
+<div class="section-title"><span class="dot" aria-hidden="true"></span><h2>התחברות וחוויית משתמש אישית</h2></div>
+<p class="sub">היכולות הבאות מתוכננות לגרסת ריבוי המשתמשים; אינן מוצגות כפעילות בגרסה הנוכחית.</p>
+<div class="rows">
+<article class="feature"><h3>התחברות עם <bdi>Telegram</bdi></h3><span class="tag future">בפיתוח</span><p>מסלול ההתחברות המועדף: מעבר אל בוט MusicCatcher, אישור זהות וחזרה לאפליקציה ללא סיסמה נוספת.</p></article>
+<article class="feature"><h3>התחברות עם אימייל וקוד חד-פעמי</h3><span class="tag future">בפיתוח</span><p>מסלול חלופי ללא סיסמה וללא טלגרם: הזנת אימייל, קבלת קוד זמני ואימותו. משתמש שיבחר בכך יוכל לקשר טלגרם בהמשך.</p></article>
+<article class="feature"><h3>חשבון וספרייה פרטיים לכל משתמש</h3><span class="tag future">בפיתוח</span><p>הגדרות אישיות, ספרייה, היסטוריית בקשות והפרדה בין חשבונות. כרגע ההתקנה הקיימת מיועדת לשימוש יחיד.</p></article>
+<article class="feature"><h3>בוט MusicCatcher עצמאי</h3><span class="tag future">בפיתוח</span><p>קישור זהות וניהול התראות ובקשות. התמיכה בתקשורת עם בוטים חיצוניים תיבדק לפני הפעלת מסלול הורדה אוטומטי.</p></article>
+<article class="feature"><h3>אשף חיבור והגדרת טלגרם</h3><span class="tag future">בפיתוח</span><p>הנחיות ברורות מתוך האפליקציה, לחיצה על קישורי ההפעלה, בחירת שירותים והסבר מה זמין ומה דורש אישור. אין צורך לבצע פעולות שרת כלקוח.</p></article>
+</div>
+</section>
+
+<section id="benefits">
+<h2>היתרונות למשתמש</h2>
+<div class="benefits">
+<article class="benefit"><h3>חיסכון בזמן</h3><p>מעבר מזיהוי שיר לחיפוש מקורות בלי לבצע אותו חיפוש מחדש בכל אתר.</p></article>
+<article class="benefit"><h3>התאמה מדויקת יותר</h3><p>בדיקת שם שיר, אמן וגרסה ומניעת שמירה של קובץ שאינו תואם, ככל שיש מידע לאימות.</p></article>
+<article class="benefit"><h3>שליטה במקורות</h3><p>בחירה בין שימוש בסיסי ללא טלגרם לבין שירותי הורדה אופציונליים.</p></article>
+<article class="benefit"><h3>גישה נוחה למוזיקה</h3><p>ניהול הקבצים במקום אחד, ניגון והורדה למחשב או לטלפון דרך הדפדפן.</p></article>
+</div>
+</section>
+<footer>מצב הפונקציות מבוסס על גרסה 0.9.5 ועל תכנית הפיתוח של 0.10.0. זמינות שירותים חיצוניים והורדות עשויה להשתנות. MusicCatcher אינה מבטיחה שקיימת אפשרות הורדה עבור כל שיר.</footer>
+</main>
+</body>
+</html>
