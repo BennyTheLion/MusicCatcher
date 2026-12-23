@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 import uuid
+from contextvars import copy_context
+from app.services import user_library as ul
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urljoin, urlsplit
 
@@ -31,6 +33,78 @@ POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="music-download")
 LOCK = threading.RLock()
 JOBS = {}
 TERMINAL = {"ready", "no_match", "failed"}
+
+
+def root():
+    return ul.storage_root(ROOT)
+
+
+def owner():
+    return ul.owner()
+
+
+def owns(job):
+    return job.get("_owner") == owner()
+
+
+def occupied_bytes():
+    # Global limit covers all accounts AND the untouched legacy store.
+    return sum(p.stat().st_size for p in ROOT.rglob("*.mp3") if p.is_file()
+               and valid_key(p.stem))
+
+
+def quota_check(size):
+    if occupied_bytes() + size > MAX_LIBRARY:
+        raise ValueError("Server storage limit reached")
+
+
+def cleanup_expired(now=None):
+    """Only clean the private cache. Never touch legacy library or live temp files."""
+    now = time.time() if now is None else now
+    with LOCK:
+        base = ROOT / "users"
+        for folder in base.iterdir() if base.exists() else ():
+            if not folder.is_dir() or folder.is_symlink() or not folder.name.isdecimal():
+                continue
+            for path in folder.glob("*.json"):
+                if not valid_key(path.stem):
+                    continue
+                try:
+                    info = json.loads(path.read_text(encoding="utf-8"))
+                    if float(info["expires_at"]) > now:
+                        continue
+                except (OSError, ValueError, KeyError, TypeError):
+                    # Unrecognized cache files are not usable; don't delete
+                    # recent writes or unknown files automatically.
+                    continue
+                try:
+                    (folder / (path.stem + ".mp3")).unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    continue
+            for audio in folder.glob("*.mp3"):
+                try:
+                    if valid_key(audio.stem) and not (folder / f"{audio.stem}.json").exists() and audio.stat().st_mtime < now-3600:
+                        audio.unlink(missing_ok=True)
+                except OSError:
+                    continue
+
+
+def cleanup_loop(stop):
+    while not stop.is_set():
+        try:
+            cleanup_expired()
+        except Exception as exc:
+            print("Cache cleanup failed:", type(exc).__name__, flush=True)
+        stop.wait(60)
+
+
+def prepare_info(info):
+    return ul.finalize(info)
+
+
+def record_info(info):
+    ul.record(info)
 
 
 def key_for(artist, title, album=None):
@@ -48,8 +122,10 @@ def cached(key):
     if not valid_key(key):
         return None
     try:
-        info = json.loads((ROOT / f"{key}.json").read_text(encoding="utf-8"))
-        path = ROOT / f"{key}.mp3"
+        info = json.loads((root() / f"{key}.json").read_text(encoding="utf-8"))
+        path = root() / f"{key}.mp3"
+        if owner() is not None and float(info["expires_at"]) <= time.time():
+            return None
         if path.is_file() and path.stat().st_size == info["size"] and info["size"] > 0:
             return info
     except (OSError, ValueError, KeyError, TypeError):
@@ -58,10 +134,16 @@ def cached(key):
 
 
 def list_library():
-    if not ROOT.exists():
+    if owner() is not None:
+        items = []
+        for entry in ul.history():
+            live = cached(entry["id"])
+            items.append(live or dict(entry, available=False, url=None, play_url=None))
+        return sorted(items, key=lambda x: x.get("created", 0), reverse=True)
+    if not root().exists():
         return []
     items = []
-    for path in ROOT.glob("*.json"):
+    for path in root().glob("*.json"):
         item = cached(path.stem)
         if item:
             items.append(item)
@@ -97,7 +179,7 @@ def query_library(q="", source="", sort="recent", page=1, limit=None):
     total = len(items)
     artist_count = len({str(item.get("artist", "")).strip().casefold()
                         for item in items if str(item.get("artist", "")).strip()})
-    total_bytes = sum(item["size"] for item in items)
+    total_bytes = sum(item["size"] for item in items if item.get("available", True))
     search = q.casefold().strip().split()
     items = [item for item in items if
              (not source or item["source"] == source) and
@@ -120,14 +202,22 @@ def query_library(q="", source="", sort="recent", page=1, limit=None):
 
 def delete_cached(key):
     with LOCK:
+        if not valid_key(key):
+            return False
+        if owner() is not None:
+            if any(owns(job) and job.get("key") == key and job.get("state") not in TERMINAL for job in JOBS.values()):
+                raise ValueError("Track is currently being processed")
+            (root() / f"{key}.mp3").unlink(missing_ok=True)
+            (root() / f"{key}.json").unlink(missing_ok=True)
+            return ul.remove_history(key)
         if not cached(key):
             return False
-        if any(job.get("key") == key and job.get("state") not in TERMINAL for job in JOBS.values()):
+        if any(owns(job) and job.get("key") == key and job.get("state") not in TERMINAL for job in JOBS.values()):
             raise ValueError("Track is currently being processed")
         # Move the metadata first, then audio; restore on failure.
-        folder = Path(tempfile.mkdtemp(prefix=".deleted-",dir=ROOT))
-        meta = ROOT / f"{key}.json"
-        audio = ROOT / f"{key}.mp3"
+        folder = Path(tempfile.mkdtemp(prefix=".deleted-",dir=root()))
+        meta = root() / f"{key}.json"
+        audio = root() / f"{key}.mp3"
         try:
             os.replace(meta, folder / meta.name)
             try:
@@ -183,7 +273,7 @@ def set_job(job_id, **updates):
 def job_status(job_id):
     with LOCK:
         data = JOBS.get(job_id)
-        return dict(data) if data else None
+        return {k: v for k, v in data.items() if k != "_owner"} if data and owns(data) else None
 
 
 def submit(artist, title, authorized=False, album=None, shazam_id=None, bots=None, priority='spotify', fallback=True):
@@ -192,7 +282,7 @@ def submit(artist, title, authorized=False, album=None, shazam_id=None, bots=Non
     with LOCK:
         # Reuse only active jobs. A failed or no-match job may be retried.
         for jid, job in JOBS.items():
-            if job["key"] == key and job["state"] not in TERMINAL:
+            if owns(job) and job["key"] == key and job["state"] not in TERMINAL:
                 return jid
         if sum(j["state"] not in TERMINAL for j in JOBS.values()) >= MAX_ACTIVE:
             raise OverflowError("Download queue full")
@@ -202,9 +292,9 @@ def submit(artist, title, authorized=False, album=None, shazam_id=None, bots=Non
             if JOBS[jid]["state"] in TERMINAL:
                 del JOBS[jid]
         jid = uuid.uuid4().hex
-        JOBS[jid] = {"id": jid, "key": key, "artist": artist, "title": title, "state": "queued", "bytes": 0, "total": None}
+        JOBS[jid] = {"_owner": owner(), "id": jid, "key": key, "artist": artist, "title": title, "state": "queued", "bytes": 0, "total": None}
         print("[DOWNLOAD] Artist:", artist, "| Title:", title, "| DeezLoad enabled:", authorized, flush=True)
-        POOL.submit(run_job, jid, artist, title, key, authorized, album, shazam_id, bots, priority, fallback)
+        POOL.submit(copy_context().run, run_job, jid, artist, title, key, authorized, album, shazam_id, bots, priority, fallback)
         return jid
 
 
@@ -326,25 +416,29 @@ def _publish_catalog_file(jid, path, key, artist, title, provider, delivery, con
     source_url = safe_source_url((job_status(jid) or {}).get("source_url"))
     if source_url:
         info["source_url"] = source_url
+    info = prepare_info(info)
     meta = path.parent / "catalog-info.json"
     meta.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
     with LOCK:
         existing = cached(key)
         if existing:
+            record_info(existing)
             set_job(jid, state="ready", file=existing, cached=True)
             return
-        occupied = sum(p.stat().st_size for p in ROOT.glob("*.mp3") if p.is_file())
+        occupied = sum(p.stat().st_size for p in root().glob("*.mp3") if p.is_file())
         if occupied + size > MAX_LIBRARY:
             raise ValueError("Library storage limit reached")
-        os.replace(path, ROOT / f"{key}.mp3")
-        os.replace(meta, ROOT / f"{key}.json")
+        quota_check(size)
+        os.replace(path, root() / f"{key}.mp3")
+        os.replace(meta, root() / f"{key}.json")
+        record_info(info)
     set_job(jid, state="ready", file=info, cached=False)
 
 
 def decide_album(jid, approved):
     with LOCK:
         job = JOBS.get(jid)
-        if not job or job["state"] != "album_confirmation" or "album_approved" in job:
+        if not job or not owns(job) or job["state"] != "album_confirmation" or "album_approved" in job:
             return False
         job["album_approved"] = bool(approved)
         return True
@@ -392,7 +486,7 @@ def _catalog_job(jid, artist, title, key, album=None, shazam_id=None, bots=None,
     # DeezLoad rejected YouTube links in live testing; send Spotify only.
     url = spotify_track["url"] if spotify_track else None
     if url:
-        with tempfile.TemporaryDirectory(prefix="deezload-", dir=ROOT) as folder:
+        with tempfile.TemporaryDirectory(prefix="deezload-", dir=root()) as folder:
             received = Path(folder) / "received.mp3"
             set_job(jid, state="telegram_waiting", provider="DeezLoad", delivery="Telegram", source_url=url)
             try:
@@ -412,7 +506,7 @@ def _catalog_job(jid, artist, title, key, album=None, shazam_id=None, bots=None,
             accepted_names = bilingual.aliases(shazam_id, artist, title)
         candidate = scdlbot.find_video(accepted_names)
         if candidate:
-            with tempfile.TemporaryDirectory(prefix="scdlbot-", dir=ROOT) as folder:
+            with tempfile.TemporaryDirectory(prefix="scdlbot-", dir=root()) as folder:
                 received = Path(folder) / "received.mp3"
                 set_job(jid, state="telegram_waiting", provider="scdlbot", delivery="Telegram", source_url=candidate["url"])
                 try:
@@ -429,7 +523,7 @@ def _catalog_job(jid, artist, title, key, album=None, shazam_id=None, bots=None,
         report("youtube_search")
         video_url = catalog_flow.youtube_match(artist, title)
     if video_url:
-        with tempfile.TemporaryDirectory(prefix="video-", dir=ROOT) as folder:
+        with tempfile.TemporaryDirectory(prefix="video-", dir=root()) as folder:
             set_job(jid, state="video_conversion", source_url=video_url, provider="YouTube (authorized)", delivery="Direct")
             try:
                 converted = catalog_flow.download_authorized_video(video_url, artist, title, folder, MAX_BYTES)
@@ -461,11 +555,12 @@ def run_job(jid, artist, title, key, authorized=False, album=None, shazam_id=Non
     try:
         info = cached(key)
         if info:
+            record_info(info)
             set_job(jid, state="ready", file=info, cached=True)
             return
-        ROOT.mkdir(parents=True, exist_ok=True)
-        occupied = sum(p.stat().st_size for p in ROOT.glob("*.mp3") if p.is_file())
-        if occupied >= MAX_LIBRARY or shutil.disk_usage(ROOT).free < 2 * MAX_BYTES:
+        root().mkdir(parents=True, exist_ok=True)
+        occupied = sum(p.stat().st_size for p in root().glob("*.mp3") if p.is_file())
+        if occupied >= MAX_LIBRARY or shutil.disk_usage(root()).free < 2 * MAX_BYTES:
             raise RuntimeError("Library storage limit reached")
         if authorized and telegram_transport.enabled() and _catalog_job(jid, artist, title, key, album, shazam_id, bots, priority, fallback):
             return
@@ -482,7 +577,7 @@ def run_job(jid, artist, title, key, authorized=False, album=None, shazam_id=Non
             if normalize(source.get("artist")) != normalize(artist) or normalize(source.get("title")) != normalize(title):
                 continue
             try:
-                with tempfile.TemporaryDirectory(prefix="incoming-", dir=ROOT) as folder:
+                with tempfile.TemporaryDirectory(prefix="incoming-", dir=root()) as folder:
                     raw = Path(folder) / "input.audio"
                     mp3 = Path(folder) / "output.mp3"
                     set_job(jid, provider=source["provider"])
@@ -537,18 +632,26 @@ def run_job(jid, artist, title, key, authorized=False, album=None, shazam_id=Non
                         "sample_rate": int(audio.get("sample_rate") or 0), "channels": audio.get("channels"),
                         "converted": converted, "created": time.time(), "url": f"/api/library/{key}/download"
                     }
+                    if album:
+                        info["album"] = album
+                    if shazam_id:
+                        info["track_id"] = shazam_id
+                    info = prepare_info(info)
                     meta = Path(folder) / "info.json"
                     meta.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
                     with LOCK:
                         existing = cached(key)
                         if existing:
+                            record_info(existing)
                             set_job(jid, state="ready", file=existing, cached=True)
                             return
-                        occupied_now = sum(p.stat().st_size for p in ROOT.glob("*.mp3") if p.is_file())
+                        occupied_now = sum(p.stat().st_size for p in root().glob("*.mp3") if p.is_file())
                         if occupied_now + size > MAX_LIBRARY:
                             raise ValueError("Library storage limit reached")
-                        os.replace(mp3, ROOT / f"{key}.mp3")
-                        os.replace(meta, ROOT / f"{key}.json")
+                        quota_check(size)
+                        os.replace(mp3, root() / f"{key}.mp3")
+                        os.replace(meta, root() / f"{key}.json")
+                        record_info(info)
                     set_job(jid, state="ready", file=info, cached=False)
                     return
             except Exception as exc:
@@ -565,8 +668,8 @@ def import_mp3(stream, artist, title):
     if not artist or not title or len(artist) > 200 or len(title) > 200:
         raise ValueError("Artist and title required")
     key = key_for(artist, title)
-    ROOT.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="import-", dir=ROOT) as folder:
+    root().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="import-", dir=root()) as folder:
         raw = Path(folder) / "input.mp3"
         size = 0
         with raw.open("wb") as output:
@@ -587,9 +690,9 @@ def import_mp3(stream, artist, title):
             existing = cached(key)
             if existing:
                 raise FileExistsError("Track already in library")
-            if any(j["key"] == key and j["state"] not in TERMINAL for j in JOBS.values()):
+            if any(owns(j) and j["key"] == key and j["state"] not in TERMINAL for j in JOBS.values()):
                 raise FileExistsError("Track already being processed")
-            occupied = sum(p.stat().st_size for p in ROOT.glob("*.mp3") if p.is_file())
+            occupied = sum(p.stat().st_size for p in root().glob("*.mp3") if p.is_file())
             if occupied + size > MAX_LIBRARY:
                 raise ValueError("Library storage limit reached")
             info = {"id": key, "artist": artist, "title": title,
@@ -599,8 +702,11 @@ def import_mp3(stream, artist, title):
                     "sample_rate": int(audio.get("sample_rate") or 0),
                     "channels": audio.get("channels"), "converted": False,
                     "created": time.time(), "url": f"/api/library/{key}/download"}
+            info = prepare_info(info)
             meta = Path(folder) / "info.json"
             meta.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
-            os.replace(raw, ROOT / f"{key}.mp3")
-            os.replace(meta, ROOT / f"{key}.json")
+            quota_check(size)
+            os.replace(raw, root() / f"{key}.mp3")
+            os.replace(meta, root() / f"{key}.json")
+            record_info(info)
         return info

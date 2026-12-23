@@ -8,7 +8,7 @@ from app.services import accounts as a
 
 router = APIRouter()
 CHALLENGE_COOKIE = "mc_pilot_challenge"
-SESSION_COOKIE = "mc_pilot_session"
+SESSION_COOKIE = "mc_user_session"
 SECURE = os.getenv("ACCOUNT_COOKIE_SECURE", "true") == "true"
 
 
@@ -19,7 +19,7 @@ def post_guard(request: Request):
 
 def cookie(response, name, value, age):
     response.set_cookie(name, value, max_age=age, httponly=True, secure=SECURE,
-                        samesite="strict", path="/api/accounts")
+                        samesite="strict", path="/" if name == SESSION_COOKIE else "/api/accounts")
 
 
 class Start(BaseModel):
@@ -102,6 +102,6 @@ def verify(data: Verify, request: Request, response: Response):
 @router.post("/api/accounts/logout", dependencies=[Depends(post_guard)])
 def logout(request: Request, response: Response):
     a.logout(request.cookies.get(SESSION_COOKIE))
-    response.delete_cookie(SESSION_COOKIE, path="/api/accounts")
+    response.delete_cookie(SESSION_COOKIE, path="/", secure=SECURE, httponly=True, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}

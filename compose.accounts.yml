@@ -1,0 +1,47 @@
+# Use ONLY with compose.dev.yml and .env.dev.
+services:
+  app:
+    environment:
+      ACCOUNT_PILOT_ENABLED: "true"
+      MUSICCATCHER_CACHE_TTL_HOURS: ${MUSICCATCHER_CACHE_TTL_HOURS:-24}
+      ACCOUNT_SECRET: ${ACCOUNT_SECRET:?Required}
+      ACCOUNT_COOKIE_SECURE: "true"
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?Required}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+  account-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: musiccatcher-dev-account-bot
+    restart: unless-stopped
+    command: ["python", "-m", "app.services.account_bot"]
+    environment:
+      ACCOUNT_SECRET: ${ACCOUNT_SECRET:?Required}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Required}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?Required}
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?Required}
+      POSTGRES_USER: ${POSTGRES_USER:?Required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Required}
+    depends_on:
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"

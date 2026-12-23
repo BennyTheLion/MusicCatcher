@@ -50,7 +50,7 @@ nav{display:flex;justify-content:space-between;gap:15px;margin-top:20px;font-siz
 <h2 style="margin-top:22px">Sign-in methods</h2>
 <ul id="identities" style="padding-inline-start:20px;color:#bac2d4;overflow-wrap:anywhere"></ul>
 <div id="linkPanel" hidden>
-<p>Connect the other sign-in method to this account. If it already has a separate pilot account, that empty account will be merged into this one. Only link an identity you own.</p>
+<p>Connect the other sign-in method to this account. An identity already connected to another account cannot be merged automatically. Only link an identity you own.</p>
 <p id="linkFreshNote" hidden>For your security, sign out and sign in again before linking.</p>
 <form id="linkEmailForm" hidden>
 <label for="linkEmail">Email to link</label>
@@ -59,11 +59,11 @@ nav{display:flex;justify-content:space-between;gap:15px;margin-top:20px;font-siz
 </form>
 <button id="linkTelegram" hidden>Link Telegram and get code</button>
 </div>
-<p>Personal music libraries will be added in the next development phase.</p>
+<p>Your personal music library is available in the app.</p>
 <button id="logout">Sign out</button>
 </section>
 <p id="message" role="status" aria-live="polite"></p>
-<p class="note">Development account pilot. The existing app still uses its separate administrator login. No music library access is granted by this pilot.</p>
+<p class="note">Development access still requires the separate administrator login. Your music history and temporary MP3 files are private to your account.</p>
 <nav><a href="/">Back to app</a><a href="/features.html">Features &amp; Help</a></nav>
 </main>
 <script>

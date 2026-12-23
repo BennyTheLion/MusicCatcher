@@ -19,23 +19,35 @@ class Element {
 const elements = new Map();
 const get = id => { if (!elements.has(id)) elements.set(id,new Element()); return elements.get(id); };
 let clock = 0, id = 0;
-const timers = new Map(), clicks = [];
+const timers = new Map(), timeouts = new Map(), clicks = [];
 const ctx = vm.createContext({
   console, TextEncoder, URLSearchParams, performance:{now:()=>clock},
   document:{getElementById:get,createElement:()=>new Element(),createTextNode:t=>t},
-  setInterval:cb=>{timers.set(++id,cb);return id;},clearInterval:key=>timers.delete(key)
+  setInterval:cb=>{timers.set(++id,cb);return id;},clearInterval:key=>timers.delete(key),
+  setTimeout:(cb,ms)=>{timeouts.set(++id,{cb,at:clock+ms});return id;},
+  clearTimeout:key=>timeouts.delete(key)
 });
 const js = fs.readFileSync(path.join(__dirname,"../app/static/app.js"),"utf8");
 vm.runInContext(js.split("function showTrack(")[0],ctx);
 const evalJS = code => vm.runInContext(code,ctx);
-const tick = ms => { clock+=ms; for (const cb of [...timers.values()]) cb(); };
+const tick = ms => { clock+=ms; for (const cb of [...timers.values()]) cb();
+  for (const [key,timer] of [...timeouts]) {
+    if (timer.at<=clock) {timeouts.delete(key);timer.cb();}
+  }
+};
 const open = ()=>evalJS('openSave({artist:"Artist",title:"Track",url:"/api/library/abc/download"})');
 open();
+evalJS('displayedDownload = activeSave.file');
+get("result").hidden = false;
 assert.equal(get("saveFilename").value,"Artist - Track.mp3");
 tick(4900); assert.equal(clicks.length,0);
 tick(100); assert.equal(clicks.length,1);
 assert.equal(clicks[0].download,"Artist - Track.mp3");
 assert.equal(timers.size,0);
+assert.equal(get("result").hidden,true);
+assert.equal(get("saveNotice").hidden,false);
+tick(7999); assert.equal(get("saveNotice").hidden,false);
+tick(1); assert.equal(get("saveNotice").hidden,true);
 open();
 get("saveFilename").value="שיר שלי";
 get("saveFilename").fire("input");
@@ -55,4 +67,12 @@ get("saveForm").fire("submit");
 assert.equal(clicks.length,2);
 assert.equal(get("saveDialog").open,true);
 get("cancelSave").fire("click");
-console.log("4 save-dialog logic tests passed (timeout, edit, cancel, invalid name)");
+evalJS('openSave({artist:"Artist",title:"Track",url:"/api/library/abc/download?v=test-token",expires_at:Date.now()/1000+3600,retention_hours:36})');
+assert.match(get("saveExpiry").textContent,/36 hours/);
+get("saveForm").fire("submit");
+assert.equal(clicks.length,3);
+assert.equal(new URL(clicks[2].href,"https://localhost").searchParams.get("v"),"test-token");
+evalJS('openSave({artist:"Artist",title:"Track",url:"/api/library/abc/download?v=old",expires_at:Date.now()/1000-1,retention_hours:24})');
+assert.equal(get("saveDialog").open,false);
+assert.equal(clicks.length,3);
+console.log("6 save-dialog tests passed (timeout, edit, cancel, invalid name, valid expiry URL, expired URL)");

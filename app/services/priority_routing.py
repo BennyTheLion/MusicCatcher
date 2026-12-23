@@ -39,7 +39,7 @@ def run(jid, artist, title, key, album, shazam_id, bots, priority, fallback):
         if needs_confirmation and not library.wait_album_confirmation(jid,album,spotify_track):
             library.set_job(jid,state="no_match",message="Different album was not approved. No audio downloaded.")
             return True  # Explicit rejection ends the job, as before.
-        with tempfile.TemporaryDirectory(prefix="deezload-",dir=library.ROOT) as folder:
+        with tempfile.TemporaryDirectory(prefix="deezload-",dir=library.root()) as folder:
             received=Path(folder)/"received.mp3"
             url=spotify_track["url"]
             library.set_job(jid,state="telegram_waiting",provider="DeezLoad",delivery="Telegram",source_url=url)
@@ -57,7 +57,7 @@ def run(jid, artist, title, key, album, shazam_id, bots, priority, fallback):
         ensure_names()
         candidate=scdlbot.find_video(names)
         if not candidate: return False
-        with tempfile.TemporaryDirectory(prefix="scdlbot-",dir=library.ROOT) as folder:
+        with tempfile.TemporaryDirectory(prefix="scdlbot-",dir=library.root()) as folder:
             received=Path(folder)/"received.mp3"
             library.set_job(jid,state="telegram_waiting",provider="scdlbot",delivery="Telegram",source_url=candidate["url"])
             try:

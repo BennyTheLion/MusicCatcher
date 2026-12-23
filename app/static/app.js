@@ -3,6 +3,8 @@ const $ = (id) => document.getElementById(id);
 let busy = false;
 let sequence = 0;
 let localSave = false;
+let personalMode = false;
+let accountId = null;
 const record = $("record");
 const statusText = $("status");
 
@@ -12,8 +14,13 @@ function setBusy(value) {
   $("manualButton").disabled = value;
 }
 async function api(path, options = {}) {
-  const response = await fetch(path, {cache: "no-store", ...options});
+  const headers = new Headers(options.headers || {});
+  headers.set("X-MusicCatcher-App", "1");
+  const response = await fetch(path, {cache: "no-store", ...options, headers});
   if (!response.ok) {
+    if (response.status === 401 && path.startsWith("/api/") && !path.startsWith("/api/accounts/")) {
+      location.replace("/account");
+    }
     let message = "Request failed (" + response.status + ")";
     try { message = (await response.json()).detail || message; } catch (_) {}
     throw new Error(typeof message === "string" ? message : "Request failed");
@@ -21,9 +28,9 @@ async function api(path, options = {}) {
   return response.json();
 }
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-function detail(text) {
+function detail(text, extraClass = "") {
   const p = document.createElement("p");
-  p.className = "detail"; p.textContent = text;
+  p.className = "detail " + extraClass; p.textContent = text;
   return p;
 }
 function link(text, href, className = "download-button") {
@@ -42,11 +49,29 @@ function fileDetail(file) {
     file.sample_rate ? file.sample_rate / 1000 + " kHz" : "", formatSize(file.size),
     file.converted ? "Converted from source" : "Original MP3"].filter(Boolean).join(" · ");
 }
+function fileAvailable(file) {
+  return file.available !== false && (!file.expires_at || file.expires_at*1000 > Date.now());
+}
+function expiryNotice(file) {
+  if (!file.expires_at) return "";
+  if (!fileAvailable(file)) return "Download link expired. Find the MP3 again if available.";
+  return "File and download link expire after "+file.retention_hours+" hours. Available until "
+    +new Date(file.expires_at*1000).toLocaleString()+". Save it to your device before then.";
+}
+
 // Browsers do not expose the local download path or a completion event for
 // a normal attachment. Report the requested filename and browser destination.
 const saveDialog = $("saveDialog");
 let activeSave = null;
+let displayedDownload = null;
 let saveTimer = null;
+let saveNoticeTimer = null;
+
+function hideSaveNotice() {
+  clearTimeout(saveNoticeTimer);
+  saveNoticeTimer = null;
+  $("saveNotice").hidden = true;
+}
 function clearSaveTimer() {
   if (saveTimer !== null) clearInterval(saveTimer);
   saveTimer = null;
@@ -70,11 +95,14 @@ function validatedName(value) {
   return name;
 }
 function openSave(file, browserOnly = false) {
+  if (!fileAvailable(file)) { $("libraryStatus").textContent = expiryNotice(file); return Promise.resolve(false); }
   if (activeSave || saveDialog.open) return Promise.resolve(false);
+  $("saveExpiry").textContent=expiryNotice(file);
+  $("saveExpiry").hidden=!file.expires_at;
   $("saveFilename").value = proposedName(file);
   $("saveFilename").setCustomValidity("");
   $("saveTrack").textContent = file.artist + " — " + file.title;
-  $("saveNotice").hidden = true;
+  hideSaveNotice();
   $("confirmSave").disabled = false; $("cancelSave").disabled = false;
   $("saveFilename").disabled = false;
   $("saveCountdown").textContent = "Automatic save in 5 seconds";
@@ -101,6 +129,9 @@ function finishSave(success) {
 }
 async function beginSave() {
   if (!activeSave || activeSave.saving) return;
+  if (!fileAvailable(activeSave.file)) {
+    clearSaveTimer(); $("saveCountdown").textContent=expiryNotice(activeSave.file); return;
+  }
   let name;
   try { name = validatedName($("saveFilename").value); }
   catch (error) {
@@ -127,14 +158,23 @@ async function beginSave() {
       return;
     }
   }
-  const url = activeSave.file.url + "?" + new URLSearchParams({filename: name});
+  const original = activeSave.file.url;
+  const url = original + (original.includes("?") ? "&" : "?") + new URLSearchParams({filename:name});
   const a = link("Download " + name, url);
   a.download = name;
   const notice = $("saveNotice");
   notice.replaceChildren(document.createTextNode("Download requested: " + name + ". Check your browser's Downloads or Files folder. If it did not start, use the link below."));
   notice.append(a); notice.hidden = false;
+  clearTimeout(saveNoticeTimer);
+  saveNoticeTimer = setTimeout(hideSaveNotice, 8000);
+  const requestedFile = activeSave.file;
   finishSave(true);
   a.click();
+
+  if (displayedDownload === requestedFile) {
+    displayedDownload = null;
+    $("result").hidden = true;
+  }
 }
 $("saveFilename").addEventListener("input", () => {
   clearSaveTimer();
@@ -152,6 +192,8 @@ function saveControl(file, label = "Save MP3 to device") {
   return button;
 }
 function showTrack(track, label) {
+  displayedDownload = null;
+  $("musicSearchStatus").classList.remove("download-requested");
   $("result").hidden = false;
   $("resultLabel").textContent = label;
   $("title").textContent = track.title; $("artist").textContent = track.artist;
@@ -166,10 +208,7 @@ async function renderAlternatives(track, requestId) {
   const panel = $("alternatives");
   panel.hidden = false;
   const query = encodeURIComponent(track.artist + " " + track.title);
-  panel.replaceChildren(detail("Explore other sources. Playback is not a file download."),
-    link("Find on Bandcamp", "https://bandcamp.com/search?q=" + query, "provider-link"),
-    link("Find on Beatport", "https://www.beatport.com/search?q=" + query, "provider-link"),
-    link("Search YouTube (watch)", "https://www.youtube.com/results?search_query=" + query, "provider-link"));
+  panel.replaceChildren(link("Search YouTube (watch)", "https://www.youtube.com/results?search_query=" + query, "provider-link"));
   try {
     const p = new URLSearchParams({artist: track.artist, title: track.title});
     const data = await api("/api/youtube?" + p);
@@ -184,7 +223,9 @@ async function renderSpotify(track, requestId) {
   const panel = $("spotifyPanel");
   panel.hidden = false;
   const fallback = "https://open.spotify.com/search/" + encodeURIComponent(track.artist + " " + track.title);
-  panel.replaceChildren(detail("Spotify track links. Send a selected match to Telegram in local Telegram mode."),
+  const heading = document.createElement("h3");
+  heading.textContent = "Alternative sources";
+  panel.replaceChildren(heading, detail("Listen or search for the track. These links are not MP3 downloads."),
     link("Search Spotify", fallback, "provider-link"));
   try {
     const p = new URLSearchParams({artist: track.artist, title: track.title});
@@ -199,6 +240,7 @@ async function renderSpotify(track, requestId) {
       if (!/^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]{22}$/.test(candidate.url)) continue;
       panel.append(link(candidate.artist + " — " + candidate.title +
         (candidate.album ? " · " + candidate.album : ""), candidate.url, "provider-link"));
+      if (!telegramAvailable) continue;
       const send = document.createElement("button");
       send.type = "button"; send.className = "primary";
       send.textContent = "Send Spotify link to Telegram";
@@ -218,6 +260,13 @@ async function renderSpotify(track, requestId) {
     }
     if (!data.tracks.length) panel.append(detail("No exact Spotify link in the available catalog. Search Spotify to find the track."));
   } catch (_) { /* the manual search link remains available */ }
+}
+async function renderFallbackSources(track, requestId) {
+  if (requestId !== sequence) return;
+  await Promise.all([
+    renderSpotify(track, requestId),
+    renderAlternatives(track, requestId)
+  ]);
 }
 // A release must be approved explicitly; dismissing or timing out always rejects.
 const albumDialog = $("albumDialog");
@@ -323,7 +372,6 @@ $("setupSave").addEventListener("click", () => {
 async function searchRecognizedTrack(track) {
   const requestId = ++sequence;
   const authorized = telegramAvailable && !$("botPermission").hidden && $("authorizedBot").checked && !!botSettings?.length;
-  if (!authorized) renderSpotify(track, requestId);
   const info = $("musicSearchStatus");
   const progress = $("jobProgress");
   const auto = $("autoSave").checked;
@@ -347,10 +395,16 @@ async function searchRecognizedTrack(track) {
       }
       if (job.state === "ready") {
         const file = job.file;
+        displayedDownload = file;
         info.textContent = job.cached ? "Found in your saved music." : "MP3 ready.";
         progress.hidden = true;
         const a = saveControl(file);
         $("musicSources").replaceChildren(detail(fileDetail(file)), a);
+        if (file.expires_at) {
+          const warning = detail(expiryNotice(file), "expiry-warning");
+          warning.id = "resultExpiryWarning";
+          $("musicSources").append(warning);
+        }
         if (auto) await openSave(file);
         loadLibrary();
         return;
@@ -358,16 +412,12 @@ async function searchRecognizedTrack(track) {
       if (job.state === "no_match" || job.state === "failed") {
         progress.hidden = true;
         info.textContent = job.message || "Download unavailable.";
-        await renderAlternatives(track, requestId);
+        await renderFallbackSources(track, requestId);
         return;
       }
       const labels = {spotify_search: "Searching Spotify…", youtube_search: "Searching YouTube…", video_conversion: "Preparing authorized YouTube MP3…", queued: "Waiting in download queue…", searching: "Finding the exact track…",
         downloading: (job.delivery === "Telegram" ? "Checking source from " : "Downloading from ") + (job.provider || "provider") + "…", telegram_waiting: "Telegram: waiting for audio…", telegram_receiving: "Telegram: receiving MP3…", converting: "Converting audio to MP3…"};
       info.textContent = labels[job.state] || job.state;
-      if (job.source_url && /^https:\/\/(open\.spotify\.com\/track\/[A-Za-z0-9]{22}|www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11})$/.test(job.source_url)) {
-        $("spotifyPanel").hidden = false;
-        $("spotifyPanel").replaceChildren(link("Selected track link", job.source_url, "provider-link"));
-      }
       progress.hidden = false;
       if (job.state === "downloading" && job.total > 0) {
         progress.max = job.total; progress.value = job.bytes || 0;
@@ -380,7 +430,7 @@ async function searchRecognizedTrack(track) {
     }
     info.textContent = "Still processing. Refresh your saved music later.";
   } catch (error) {
-    if (requestId === sequence) { info.textContent = error.message; await renderAlternatives(track, requestId); }
+    if (requestId === sequence) { info.textContent = error.message; await renderFallbackSources(track, requestId); }
   } finally { progress.hidden = true; }
 }
 record.addEventListener("click", async () => {
@@ -446,10 +496,11 @@ function stopLibrary() {
   playingLibraryId=null; $("libraryPlayer").hidden=true;
 }
 function playLibrary(file) {
+  if(!fileAvailable(file)){ $("libraryStatus").textContent=expiryNotice(file); return; }
   stopLibrary(); playingLibraryId=file.id;
   $("libraryPlaying").textContent=file.artist+" — "+file.title;
   $("libraryPlayer").hidden=false;
-  const audio=$("libraryAudio"); audio.src="/api/library/"+encodeURIComponent(file.id)+"/play";
+  const audio=$("libraryAudio"); audio.src=file.play_url||"/api/library/"+encodeURIComponent(file.id)+"/play";
   audio.play().catch(()=>{$("libraryStatus").textContent="Tap Play in the audio player.";});
 }
 function showLibraryActions(file) {
@@ -462,14 +513,27 @@ function showLibraryActions(file) {
   const valid=/^https:\/\/(?:open\.spotify\.com\/track\/[A-Za-z0-9]{22}|www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11})$/.test(url);
   source.hidden=!valid; $("librarySourceMissing").hidden=valid;
   if(valid) source.href=url; else source.removeAttribute("href");
+  $("libraryPlay").hidden=!fileAvailable(file);
+  $("librarySave").hidden=!fileAvailable(file);
+  $("libraryRetry").hidden=fileAvailable(file);
   $("libraryTrackActions").hidden=false; $("libraryDeleteConfirm").hidden=true;
-  $("libraryActionStatus").textContent=""; trackDialog.showModal();
+  $("libraryActionStatus").textContent=expiryNotice(file); trackDialog.showModal();
 }
 $("libraryStop").addEventListener("click",stopLibrary);
 $("libraryTrackClose").addEventListener("click",()=>{if(!deletingLibrary)trackDialog.close();});
 trackDialog.addEventListener("cancel", event=>{if(deletingLibrary)event.preventDefault();});
 $("libraryPlay").addEventListener("click",()=>{trackDialog.close();playLibrary(selectedLibraryTrack);});
 $("librarySave").addEventListener("click",()=>{trackDialog.close();openSave(selectedLibraryTrack,true);});
+async function retryLibrary(file) {
+  if(busy)return;
+  setBusy(true);
+  try {
+    showTrack(file,"SAVED TRACK");
+    $("result").scrollIntoView({behavior:"smooth"});
+    await searchRecognizedTrack(file);
+  }finally{setBusy(false)}
+}
+$("libraryRetry").addEventListener("click",()=>{trackDialog.close();retryLibrary(selectedLibraryTrack);});
 $("libraryDelete").addEventListener("click",()=>{$("libraryTrackActions").hidden=true;$("libraryDeleteConfirm").hidden=false;});
 $("libraryDeleteNo").addEventListener("click",()=>{$("libraryTrackActions").hidden=false;$("libraryDeleteConfirm").hidden=true;$("libraryActionStatus").textContent="";});
 $("libraryDeleteYes").addEventListener("click",async()=>{
@@ -509,11 +573,26 @@ async function loadLibrary() {
       const artist=document.createElement("div");artist.className="lib-artist";artist.textContent=file.artist;artist.title=file.artist;
       const meta=document.createElement("div");meta.className="lib-meta";
       const badge=document.createElement("span");badge.className="lib-badge";badge.dataset.source=file.source;badge.textContent=file.source;
-      meta.append(badge,document.createTextNode(formatSize(file.size)));
+      meta.append(badge,document.createTextNode(fileAvailable(file)?formatSize(file.size):"Link expired"));
       copy.append(title,artist,meta);
+      if(file.expires_at) {
+        const expiry = fileAvailable(file)
+          ? "Available until " + new Date(file.expires_at * 1000).toLocaleString("en-GB", {
+              day: "2-digit",
+              month: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit"
+            })
+          : "Download link expired";
+
+        copy.append(detail(expiry, "expiry-warning"));
+      }
       const artwork=document.createElement("span"); artwork.className="lib-artwork";
       artwork.setAttribute("aria-hidden","true"); artwork.textContent="♫";
-      item.append(artwork,copy,libraryButton("↓","Save MP3 to this device: "+file.title,()=>openSave(file,true)),
+      const available=fileAvailable(file);
+      item.append(artwork,copy,available?libraryButton("↓","Save MP3 to this device: "+file.title,()=>openSave(file,true)):
+        libraryButton("↻","Find MP3 again: "+file.title,()=>retryLibrary(file)),
         libraryButton("⋯","More actions: "+file.title,()=>showLibraryActions(file)));
       panel.append(item);
     }
@@ -528,6 +607,16 @@ $("libraryNext").addEventListener("click",()=>{libraryPage++;loadLibrary();});
 loadLibrary();
 
 api("/api/mode").then(mode => {
+  personalMode=!!mode.account_pilot;
+  accountId=mode.user?.user_id||null;
+  if ($("accountPilotLink")) {
+    $("accountPilotLink").hidden=!personalMode;
+    if(personalMode && mode.user) $("accountPilotLink").textContent=mode.user.display_name+" · My account";
+  }
+  $("signOut").hidden=!personalMode;
+  $("cacheNotice").hidden=!personalMode;
+  if(personalMode) $("cacheNotice").textContent="New MP3 files and download links expire after "+mode.cache_ttl_hours+
+    " hours.";
   telegramAvailable = !!mode.telegram;
   $("botPermission").hidden = !telegramAvailable;
   const messages = {
@@ -543,4 +632,20 @@ api("/api/mode").then(mode => {
   if (mode.telegram && botSettings === null) showBotSetup();
 }).catch(() => {
   $("telegramStatus").textContent = "Could not check availability. Telegram downloads are disabled until the page reconnects.";
+});
+
+$("signOut").addEventListener("click", async()=>{
+  try{
+    await api("/api/accounts/logout",{method:"POST",headers:{"X-MusicCatcher-Account":"1"}});
+    location.replace("/account");
+  }catch(e){$("libraryStatus").textContent=e.message}
+});
+window.addEventListener("pageshow",e=>{if(e.persisted)location.reload()});
+document.addEventListener("visibilitychange",async()=>{
+  if(!personalMode||document.hidden)return;
+  try{
+    const status=await api("/api/accounts/status");
+    if(!status.user||status.user.user_id!==accountId) location.replace("/account");
+    else loadLibrary();
+  }catch(e){$("libraryStatus").textContent=e.message}
 });

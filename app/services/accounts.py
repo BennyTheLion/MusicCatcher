@@ -49,6 +49,12 @@ ALTER TABLE mc_accounts.sessions ADD COLUMN IF NOT EXISTS authenticated_at times
 ALTER TABLE mc_accounts.sessions ALTER COLUMN authenticated_at SET DEFAULT now();
 ALTER TABLE mc_accounts.challenges ADD COLUMN IF NOT EXISTS link_session_hash text;
 CREATE UNIQUE INDEX IF NOT EXISTS mc_one_identity_per_method ON mc_accounts.identities(user_id,method);
+CREATE TABLE IF NOT EXISTS mc_accounts.tracks (
+    user_id bigint NOT NULL REFERENCES mc_accounts.users(id),
+    track_key text NOT NULL,
+    metadata jsonb NOT NULL,
+    PRIMARY KEY (user_id,track_key)
+);
 """
 
 
@@ -220,17 +226,9 @@ def verify(challenge_id, browser, code, *, link_session=None):
         if link_hash:
             user_id = fresh_link_user(db, link_hash, row["method"])
             if identity:
-                other = identity["user_id"]
-                # This merge is only for the empty account pilot. Do not
-                # reuse after adding personal libraries or other account data.
-                count = db.execute("SELECT count(*) AS n FROM mc_accounts.identities WHERE user_id=%s",
-                                   (other,)).fetchone()["n"]
-                if other == user_id or count != 1:
-                    raise LinkRejected("The other account cannot be merged automatically.")
-                db.execute("DELETE FROM mc_accounts.sessions WHERE user_id=%s", (other,))
-                db.execute("UPDATE mc_accounts.identities SET user_id=%s WHERE method=%s AND subject=%s",
-                           (user_id, row["method"], row["subject"]))
-                db.execute("DELETE FROM mc_accounts.users WHERE id=%s", (other,))
+                # Personal data may now exist; never merge existing accounts in
+                # this release. A data-aware migration is a separate feature.
+                raise LinkRejected("This identity already belongs to another account. Contact support.")
             else:
                 db.execute("INSERT INTO mc_accounts.identities(method,subject,user_id,display_name) VALUES (%s,%s,%s,%s)",
                            (row["method"], row["subject"], user_id, row["display_name"] or row["subject"]))

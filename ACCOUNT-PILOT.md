@@ -50,3 +50,31 @@ name or email. Existing pre-upgrade sessions must sign in again.
 
 Do not use this empty-account merge implementation once personal data or
 libraries are added: design and test a data-aware migration first.
+
+## Private track history and expiring cache — DEV
+
+A personal session is now mandatory for the application and music APIs,
+in addition to the existing Basic gate. Old pilot cookies will no longer
+authorize the account; sign in again. Users are identified by server-verified
+sessions only. The old shared library remains on disk, inaccessible in DEV.
+Each private library uses music-library/users/<user_id>; history of successfully
+prepared/imported tracks lives in mc_accounts.tracks. No file blob is in SQL.
+The expiry and a unique download generation are assigned on publication.
+The server rejects an expired URL, a URL from another account, and a URL
+from an earlier generation. The cleanup worker removes expired MP3 and JSON
+cache files every minute. The metadata remains until the user deletes it.
+The existing global storage limit includes the private and legacy completed
+MP3 stores. Temporary in-progress transfers can consume extra space.
+
+Pass MUSICCATCHER_CACHE_TTL_HOURS from .env.dev to the app environment in
+compose.accounts.yml (default 24, allowed 1–720). A change affects newly
+prepared files; previously prepared files keep their recorded deadline.
+Existing accounts with a separate identity cannot be merged after this
+upgrade, because personal data may exist. Linking a new identity still
+requires proof of both methods. Existing linked accounts are unaffected.
+The old shared external Telegram download session is disabled in multi-user
+mode. The official sign-in bot is unaffected. Recognition history, durable
+per-user preferences, and public onboarding are separate future work.
+
+Run the live DB test with the existing dev compose files:
+    docker compose --env-file .env.dev -f compose.dev.yml -f compose.accounts.yml exec -T -e ACCOUNT_PILOT_DB_TEST=true app python - < tests/test_private_library.py

@@ -218,3 +218,17 @@ dialog{width:min(92vw,440px);background:var(--panel);color:var(--text);border:1p
     border-top: 0;
     border-radius: 0 0 3px 3px;
 }
+
+/* Cache expiry warning */
+.expiry-warning,
+#saveExpiry,
+#cacheNotice {
+    color: #ffad42;
+    font-weight: 600;
+}
+
+/* Download requested status */
+#musicSearchStatus.download-requested {
+    color: #6cda9c;
+    font-weight: 600;
+}

@@ -178,7 +178,9 @@ import base64
 import hmac
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.concurrency import run_in_threadpool
+from app.services import user_library as ul
 
 AUTH_USER = os.getenv("MUSICCATCHER_USER", "")
 AUTH_PASSWORD = os.getenv("MUSICCATCHER_PASSWORD", "")
@@ -205,13 +207,18 @@ async def authenticate(request: Request, call_next):
         if not length.isdigit() or int(length) > library.MAX_BYTES + 1024 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Import size limit exceeded"})
 
-    if request.url.path.startswith("/api/relay/") and request.method in {"GET", "HEAD"}:
-        return await call_next(request)
+    if request.url.path.startswith("/api/relay/"):
+        if ul.enabled():
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if request.method in {"GET", "HEAD"}:
+            return await call_next(request)
 
     if request.url.path == "/api/health":
         return await call_next(request)
 
     if not AUTH_USER or not AUTH_PASSWORD:
+        if ul.enabled():
+            return JSONResponse(status_code=503, content={"detail": "Authentication configuration required"})
         return await call_next(request)
 
     authorization = request.headers.get("Authorization", "")
@@ -235,7 +242,7 @@ async def authenticate(request: Request, call_next):
             )
 
             if valid_user and valid_password:
-                return await call_next(request)
+                return await account_access(request, call_next)
 
     except (ValueError, UnicodeError):
         pass
@@ -247,6 +254,37 @@ async def authenticate(request: Request, call_next):
             "WWW-Authenticate": 'Basic realm="MusicCatcher"'
         }
     )
+
+
+async def account_access(request, call_next):
+    if not ul.enabled():
+        return await call_next(request)
+    path = request.url.path
+    # Only these sign-in endpoints, the account page and static help/assets
+    # are exempt from the personal session. The Basic gate still applies.
+    account_paths = {"/api/accounts/status", "/api/accounts/start",
+                     "/api/accounts/verify", "/api/accounts/logout"}
+    if path in account_paths or (not path.startswith("/api/") and path not in ("/", "/index.html")):
+        return await call_next(request)
+    from app.services import accounts
+    from app.account_routes import SESSION_COOKIE
+    try:
+        user = await run_in_threadpool(accounts.current_user, request.cookies.get(SESSION_COOKIE))
+    except Exception as exc:
+        print("Session check failed:", type(exc).__name__, flush=True)
+        return JSONResponse(status_code=503, content={"detail": "Account service unavailable"})
+    if not user:
+        if path in ("/", "/index.html"):
+            return RedirectResponse("/account", status_code=303, headers={"Cache-Control":"no-store"})
+        return JSONResponse(status_code=401, content={"detail": "Sign in to your MusicCatcher account"},
+                            headers={"Cache-Control":"no-store"})
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("X-MusicCatcher-App") != "1":
+        return JSONResponse(status_code=403, content={"detail": "Application request header required"})
+    request.state.musiccatcher_user = user
+    with ul.scope(user["user_id"]):
+        response = await call_next(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @app.get("/api/health")
@@ -264,6 +302,8 @@ def is_loopback(request):
 
 
 def telegram_status(request):
+    if ul.enabled():
+        return "disabled"
     transport = library.telegram_transport
     if not transport.enabled():
         return "disabled"
@@ -284,7 +324,7 @@ def telegram_allowed(request):
 
 def local_save_allowed(request):
     from app.services import local_save
-    return not library.telegram_transport.server_mode() and local_save.enabled() and is_loopback(request)
+    return not ul.enabled() and not library.telegram_transport.server_mode() and local_save.enabled() and is_loopback(request)
 
 
 class DownloadRequest(BaseModel):
@@ -307,7 +347,7 @@ def start_job(data: DownloadRequest, request: Request):
         raise HTTPException(403, "Authorized Telegram mode required")
     # Legacy local clients omit bots and can use their local upload-bot path.
     # VPS requests must never implicitly route a URL via the server's session.
-    if library.telegram_transport.server_mode():
+    if ul.enabled() or library.telegram_transport.server_mode():
         if data.authorized and not data.bots:
             raise HTTPException(400, "Select at least one authorized Telegram bot")
         bots = data.bots if data.authorized else []
@@ -349,7 +389,10 @@ def app_mode(request: Request):
     status = telegram_status(request)
     return {"telegram": status == "ready", "telegram_status": status,
             "deployment": "server" if library.telegram_transport.server_mode() else "local",
-            "local_save": local_save_allowed(request), "version": "0.9.5"}
+            "local_save": local_save_allowed(request), "version": "0.9.5",
+            "account_pilot": ul.enabled(),
+            "user": getattr(request.state, "musiccatcher_user", None),
+            "cache_ttl_hours": ul.ttl_hours() if ul.enabled() else None}
 
 
 class LocalSaveRequest(BaseModel):
@@ -364,7 +407,7 @@ def save_local_file(track_id: str, data: LocalSaveRequest, request: Request):
     if not library.cached(track_id):
         raise HTTPException(404, "Audio file not found")
     try:
-        target = local_save.save(library.ROOT / f"{track_id}.mp3", local_save.download_dir(), data.filename)
+        target = local_save.save(library.root() / f"{track_id}.mp3", local_save.download_dir(), data.filename)
         return {"filename":target.name, "path":str(target)}
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -391,11 +434,20 @@ def get_library(q: str = Query(default="", max_length=200),
     return library.query_library(q, source, sort, page, limit)
 
 
+def cache_version_matches(info, version, field):
+    if not ul.enabled():
+        return True
+    from urllib.parse import urlsplit, parse_qs
+    expected = parse_qs(urlsplit(info.get(field, "")).query).get("v", [""])[0]
+    return bool(version and expected and hmac.compare_digest(version.encode(), expected.encode()))
+
+
 @app.get("/api/library/{track_id}/play")
-def play_cached(track_id: str):
-    if not library.cached(track_id):
+def play_cached(track_id: str, v: str | None = Query(default=None, max_length=64)):
+    info = library.cached(track_id)
+    if not info or not cache_version_matches(info, v, "play_url"):
         raise HTTPException(404, "Audio file not found")
-    return FileResponse(library.ROOT / f"{track_id}.mp3", media_type="audio/mpeg",
+    return FileResponse(library.root() / f"{track_id}.mp3", media_type="audio/mpeg",
                         headers={"Cache-Control":"private, no-store"})
 
 
@@ -415,15 +467,16 @@ def delete_library_track(track_id: str, request: Request):
 
 
 @app.get("/api/library/{track_id}/download")
-def download_cached(track_id: str, filename: str | None = Query(default=None, max_length=180)):
+def download_cached(track_id: str, filename: str | None = Query(default=None, max_length=180),
+                    v: str | None = Query(default=None, max_length=64)):
     info = library.cached(track_id)
-    if not info:
+    if not info or not cache_version_matches(info, v, "url"):
         raise HTTPException(404, "Audio file not found")
     try:
         name = library.download_filename(filename) if filename is not None else library.filename_for(info)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    return FileResponse(library.ROOT / f"{track_id}.mp3",
+    return FileResponse(library.root() / f"{track_id}.mp3",
                         media_type="audio/mpeg", filename=name,
                         headers={"Cache-Control": "private, no-store"})
 
@@ -497,6 +550,33 @@ def import_audio(artist: str = Form(min_length=1, max_length=200),
         raise HTTPException(400, str(exc))
     finally:
         audio.file.close()
+
+
+# Account pilot is opt-in and keeps Basic authentication on ALL existing routes.
+if os.getenv("ACCOUNT_PILOT_ENABLED") == "true":
+    if not (AUTH_REQUIRED and AUTH_USER and AUTH_PASSWORD):
+        raise RuntimeError("Account pilot requires the existing Basic-auth gate")
+    from app.services import accounts
+    from app.account_routes import router as account_router
+
+    import threading
+    ul.ttl_hours()
+    if DEBUG_MODE:
+        raise RuntimeError("Debug recordings are not permitted in multi-user mode")
+    cleanup_stop = threading.Event()
+
+    @app.on_event("startup")
+    def initialize_account_pilot():
+        accounts.initialize()
+        cleanup_stop.clear()
+        threading.Thread(target=library.cleanup_loop, args=(cleanup_stop,), daemon=True,
+                         name="private-cache-cleanup").start()
+
+    @app.on_event("shutdown")
+    def stop_cache_cleanup():
+        cleanup_stop.set()
+
+    app.include_router(account_router)
 
 
 app.mount(

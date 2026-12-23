@@ -62,12 +62,12 @@ class DatabaseFlow(unittest.TestCase):
                     db.execute("DELETE FROM mc_accounts.users WHERE id=%s", (row["user_id"],))
 
 
-    def test_link_requires_both_and_preserves_primary(self):
+    def test_link_requires_both_and_rejects_existing_account(self):
         a.initialize()
         subject = 10**14 + secrets.randbelow(10**13)
         email = f"test-{secrets.token_hex(12)}@example.invalid"
-        challenges = []
-        users = set()
+        new_email = f"test-{secrets.token_hex(12)}@example.invalid"
+        challenges, users = [], set()
         def begin(method, value=None, **kw):
             ch, browser = a.new_challenge(method, value, **kw)
             challenges.append(ch)
@@ -81,29 +81,29 @@ class DatabaseFlow(unittest.TestCase):
             other_session = a.verify(ch, browser, a.otp(ch, "email", email))
             other = a.current_user(other_session)["user_id"]
             users.add(other)
-            self.assertNotEqual(primary, other)
             with self.assertRaises(a.LinkRejected):
                 begin("email", email, link_session=a.token())
             ch, browser = begin("email", email, link_session=first)
-            code = a.otp(ch, "email", email)
+            with self.assertRaises(a.LinkRejected):
+                a.verify(ch, browser, a.otp(ch, "email", email), link_session=first)
+            self.assertEqual(a.current_user(other_session)["user_id"], other)
+            ch, browser = begin("email", new_email, link_session=first)
+            code = a.otp(ch, "email", new_email)
             self.assertIsNone(a.verify(ch, browser, code))
             self.assertIsNone(a.verify(ch, a.token(), code, link_session=first))
             self.assertIsNone(a.verify(ch, browser, code, link_session=other_session))
             bad = "000000" if code != "000000" else "111111"
             self.assertIsNone(a.verify(ch, browser, bad, link_session=first))
-            merged = a.verify(ch, browser, code, link_session=first)
-            self.assertIsNotNone(merged)
-            result = a.current_user(merged)
+            linked = a.verify(ch, browser, code, link_session=first)
+            self.assertIsNotNone(linked)
+            result = a.current_user(linked)
             self.assertEqual(result["user_id"], primary)
             self.assertEqual(set(result["methods"]), {"telegram", "email"})
             self.assertIsNone(a.current_user(first))
-            self.assertIsNone(a.current_user(other_session))
             self.assertIsNone(a.verify(ch, browser, code, link_session=first))
-            ch, browser = begin("email", email)
-            again = a.verify(ch, browser, a.otp(ch, "email", email))
+            ch, browser = begin("email", new_email)
+            again = a.verify(ch, browser, a.otp(ch, "email", new_email))
             self.assertEqual(a.current_user(again)["user_id"], primary)
-            with a.connect() as db:
-                self.assertIsNone(db.execute("SELECT id FROM mc_accounts.users WHERE id=%s", (other,)).fetchone())
         finally:
             with a.connect() as db:
                 for ch in challenges:
