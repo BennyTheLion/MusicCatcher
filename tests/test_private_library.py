@@ -20,6 +20,9 @@ class PrivateCacheTests(unittest.TestCase):
         env = patch.dict(os.environ, {"ACCOUNT_PILOT_ENABLED":"true", "MUSICCATCHER_CACHE_TTL_HOURS":"36"})
         env.start()
         self.addCleanup(env.stop)
+        override = patch("app.services.admin.cache_ttl_override", return_value=None)
+        override.start()
+        self.addCleanup(override.stop)
         self.key = library.key_for("Example", "Test")
         self.rows = {}
         def record(info):
@@ -148,7 +151,8 @@ class DatabaseHistoryTests(unittest.TestCase):
                 ids=[db.execute("INSERT INTO mc_accounts.users DEFAULT VALUES RETURNING id").fetchone()["id"]
                      for _ in range(2)]
             with tempfile.TemporaryDirectory() as tmp, patch.object(library,"ROOT",Path(tmp)), \
-                 patch.dict(os.environ,{"ACCOUNT_PILOT_ENABLED":"true","MUSICCATCHER_CACHE_TTL_HOURS":"1"}):
+                 patch.dict(os.environ,{"ACCOUNT_PILOT_ENABLED":"true","MUSICCATCHER_CACHE_TTL_HOURS":"1"}), \
+                 patch("app.services.admin.cache_ttl_override", return_value=None):
                 key=library.key_for("Test artist","Test track")
                 with ul.scope(ids[0]):
                     info=ul.finalize({"id":key,"artist":"Test artist","title":"Test track","size":3,"created":time.time()})

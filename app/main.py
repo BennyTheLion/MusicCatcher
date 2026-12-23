@@ -387,12 +387,18 @@ def get_job(job_id: str):
 @app.get("/api/mode")
 def app_mode(request: Request):
     status = telegram_status(request)
+    user = getattr(request.state, "musiccatcher_user", None)
+    preferences = None
+    if ul.enabled() and user:
+        from app.services.preferences import get_preferences
+        preferences = get_preferences(user["user_id"])
     return {"telegram": status == "ready", "telegram_status": status,
             "deployment": "server" if library.telegram_transport.server_mode() else "local",
             "local_save": local_save_allowed(request), "version": "0.9.5",
             "account_pilot": ul.enabled(),
             "user": getattr(request.state, "musiccatcher_user", None),
-            "cache_ttl_hours": ul.ttl_hours() if ul.enabled() else None}
+            "cache_ttl_hours": ul.ttl_hours() if ul.enabled() else None,
+            "preferences": preferences}
 
 
 class LocalSaveRequest(BaseModel):
@@ -560,7 +566,7 @@ if os.getenv("ACCOUNT_PILOT_ENABLED") == "true":
     from app.account_routes import router as account_router
 
     import threading
-    ul.ttl_hours()
+    ul.default_ttl_hours()
     if DEBUG_MODE:
         raise RuntimeError("Debug recordings are not permitted in multi-user mode")
     cleanup_stop = threading.Event()
@@ -577,6 +583,10 @@ if os.getenv("ACCOUNT_PILOT_ENABLED") == "true":
         cleanup_stop.set()
 
     app.include_router(account_router)
+    from app.admin_routes import router as admin_router
+    app.include_router(admin_router)
+    from app.preferences_routes import router as preferences_router
+    app.include_router(preferences_router)
 
 
 app.mount(

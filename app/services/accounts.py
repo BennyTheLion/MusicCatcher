@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS mc_accounts.users (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE mc_accounts.users ADD COLUMN IF NOT EXISTS is_admin boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS mc_accounts.identities (
     method text NOT NULL CHECK (method IN ('telegram','email')),
     subject text NOT NULL,
@@ -49,11 +50,27 @@ ALTER TABLE mc_accounts.sessions ADD COLUMN IF NOT EXISTS authenticated_at times
 ALTER TABLE mc_accounts.sessions ALTER COLUMN authenticated_at SET DEFAULT now();
 ALTER TABLE mc_accounts.challenges ADD COLUMN IF NOT EXISTS link_session_hash text;
 CREATE UNIQUE INDEX IF NOT EXISTS mc_one_identity_per_method ON mc_accounts.identities(user_id,method);
+CREATE TABLE IF NOT EXISTS mc_accounts.user_preferences (
+    user_id bigint PRIMARY KEY REFERENCES mc_accounts.users(id) ON DELETE CASCADE,
+    auto_download boolean NOT NULL DEFAULT true,
+    download_delay integer NOT NULL DEFAULT 5 CHECK (download_delay BETWEEN 3 AND 30),
+    filename_format text NOT NULL DEFAULT 'artist_title'
+        CHECK (filename_format IN ('artist_title','title_artist','title')),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO mc_accounts.user_preferences(user_id)
+    SELECT id FROM mc_accounts.users ON CONFLICT(user_id) DO NOTHING;
 CREATE TABLE IF NOT EXISTS mc_accounts.tracks (
     user_id bigint NOT NULL REFERENCES mc_accounts.users(id),
     track_key text NOT NULL,
     metadata jsonb NOT NULL,
     PRIMARY KEY (user_id,track_key)
+);
+CREATE TABLE IF NOT EXISTS mc_accounts.admin_settings (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    cache_ttl_hours integer NOT NULL CHECK (cache_ttl_hours BETWEEN 1 AND 720),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    updated_by bigint REFERENCES mc_accounts.users(id) ON DELETE SET NULL
 );
 """
 
@@ -238,6 +255,7 @@ def verify(challenge_id, browser, code, *, link_session=None):
             user_id = identity["user_id"]
         else:
             user_id = db.execute("INSERT INTO mc_accounts.users DEFAULT VALUES RETURNING id").fetchone()["id"]
+            db.execute("INSERT INTO mc_accounts.user_preferences(user_id) VALUES (%s)", (user_id,))
             db.execute("INSERT INTO mc_accounts.identities(method,subject,user_id,display_name) VALUES (%s,%s,%s,%s)",
                        (row["method"], row["subject"], user_id, row["display_name"] or row["subject"]))
         db.execute("UPDATE mc_accounts.challenges SET consumed=true WHERE id=%s", (challenge_id,))
@@ -250,10 +268,11 @@ def current_user(session):
     if not valid_token(session):
         return None
     with connect() as db:
-        rows = db.execute("""SELECT s.user_id,i.method,i.display_name,
+        rows = db.execute("""SELECT s.user_id,i.method,i.display_name,u.is_admin,
                              s.authenticated_at>now()-%s*interval '1 minute' AS link_fresh
                              FROM mc_accounts.sessions s
                              JOIN mc_accounts.identities i ON i.user_id=s.user_id
+                             JOIN mc_accounts.users u ON u.id=s.user_id
                              WHERE s.token_hash=%s AND s.expires_at>now()
                              ORDER BY CASE WHEN i.method='telegram' THEN 0 ELSE 1 END""",
                           (LINK_FRESH_MINUTES, digest(session))).fetchall()

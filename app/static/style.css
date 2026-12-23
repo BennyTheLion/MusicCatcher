@@ -232,3 +232,54 @@ dialog{width:min(92vw,440px);background:var(--panel);color:var(--text);border:1p
     color: #6cda9c;
     font-weight: 600;
 }
+
+/* Unified account navigation: English LTR, responsive, native disclosure. */
+.app-header{position:relative;z-index:10;direction:ltr;text-align:left;gap:10px}
+.app-header .brand{flex:1;min-width:0;gap:8px}
+.app-header .brand .mark{flex-shrink:0}
+.app-header .brand h1{white-space:nowrap}
+.user-menu{position:relative;flex-shrink:0;direction:ltr;text-align:left}
+.user-menu summary{display:flex;align-items:center;gap:7px;min-height:44px;max-width:164px;padding:6px 8px;border:1px solid #3a4355;border-radius:12px;background:#252c3a;cursor:pointer;list-style:none;user-select:none}
+.user-menu summary::-webkit-details-marker{display:none}
+.user-menu summary:focus-visible{outline:2px solid #c8baff;outline-offset:3px}
+.user-menu summary>svg{width:14px;height:14px;flex-shrink:0}
+.user-menu[open] summary>svg{transform:rotate(180deg)}
+.menu-avatar{display:grid;place-items:center;background:#735bd0;color:white;border-radius:50%;width:29px;height:29px;flex-shrink:0;font-size:11px;font-weight:750}
+.menu-short-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:650;max-width:82px}
+.user-menu-panel{position:absolute;right:0;left:auto;top:calc(100% + 8px);width:min(252px,calc(100vw - 36px));padding:9px;background:#202632;border:1px solid #42495c;border-radius:15px;box-shadow:0 15px 35px #0008;direction:ltr;text-align:left}
+.user-menu:not([open]) .user-menu-panel{display:none}
+.menu-identity{display:flex;align-items:center;gap:10px;padding:10px 9px 14px;margin-bottom:5px;border-bottom:1px solid #394254}
+.menu-identity .menu-avatar{width:40px;height:40px;font-size:13px}
+.menu-person{min-width:0;display:grid;gap:4px}
+.menu-person strong{font-size:14px;overflow-wrap:anywhere}
+.menu-person small{font-size:12px;color:#b4a3ff}
+.user-menu-panel a,.user-menu-panel button{display:flex;align-items:center;justify-content:flex-start;gap:12px;width:100%;min-height:44px;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;font-size:14px;font-weight:500;text-align:left;text-decoration:none;cursor:pointer}
+.user-menu-panel a:hover,.user-menu-panel button:hover{background:#30394b}
+.user-menu svg{width:19px;height:19px;fill:none;stroke:#b6a7f6;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.menu-divider{border-top:1px solid #394254;margin-top:5px;padding-top:5px}
+.user-menu-panel #signOut,.user-menu-panel #signOut svg{color:#ff9292;stroke:#ff9292}
+@media(max-width:360px){.app-header{gap:6px}.app-header .brand h1{font-size:18px}.user-menu summary{gap:5px;padding:5px 6px}.menu-short-name{max-width:54px}.app-header .brand .mark{width:31px;height:31px}}
+@media(max-width:300px){.menu-short-name{display:none}.app-header .brand h1{font-size:16px}}
+
+/* Personal account settings */
+#personalSettings{max-height:calc(100dvh - 30px);overflow:auto;direction:ltr;text-align:left}
+#personalSettings h2{margin:0 0 18px}
+.pref-card{border:1px solid #3a4356;border-radius:13px;background:#242b39;padding:14px;margin-bottom:12px}
+.pref-switch{margin:0;align-items:flex-start}
+.pref-switch strong,.pref-account strong{display:block;font-size:14px;color:var(--text)}
+.pref-switch small,.pref-account small{display:block;color:var(--muted);font-size:12px;margin-top:4px;line-height:1.4}
+.pref-field{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
+.pref-field label{margin:0 0 8px}
+#prefFilename{font:inherit;width:100%;padding:12px 10px;background:#111620;border:1px solid #3a4356;border-radius:9px;color:var(--text)}
+#prefDelay:disabled{opacity:.55;cursor:default}
+.pref-account{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pref-account a{font-size:13px;color:#c4b9ff;white-space:nowrap}
+#preferenceNotice{color:#ffad42;text-align:left}
+#personalSettingsStatus{color:#ffad42;min-height:20px}
+
+/* Cancelled download notification */
+.save-notice.download-cancelled {
+    background: #3d3021;
+    border-color: #aa773b;
+    color: #ffcf91;
+}

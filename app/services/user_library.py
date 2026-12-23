@@ -12,11 +12,20 @@ def enabled():
     return os.getenv("ACCOUNT_PILOT_ENABLED") == "true"
 
 
-def ttl_hours():
+def default_ttl_hours():
     hours = int(os.getenv("MUSICCATCHER_CACHE_TTL_HOURS", "24"))
     if not 1 <= hours <= 720:
         raise ValueError("Cache TTL must be between 1 and 720 hours")
     return hours
+
+
+def ttl_hours():
+    default = default_ttl_hours()
+    if not enabled():
+        return default
+    from app.services.admin import cache_ttl_override
+    override = cache_ttl_override()
+    return default if override is None else override
 
 
 @contextmanager

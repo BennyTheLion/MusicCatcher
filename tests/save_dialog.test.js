@@ -5,6 +5,14 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
 class Element {
+  get classList() {
+    this._classes ??= new Set();
+    return {
+      add: name => this._classes.add(name),
+      remove: name => this._classes.delete(name),
+      contains: name => this._classes.has(name)
+    };
+  }
   constructor() { this.handlers = {}; this.hidden = true; this.open = false; this.children = []; }
   addEventListener(event, cb) { this.handlers[event] = cb; }
   fire(event) { this.handlers[event]?.({preventDefault(){}}); }
@@ -76,3 +84,29 @@ evalJS('openSave({artist:"Artist",title:"Track",url:"/api/library/abc/download?v
 assert.equal(get("saveDialog").open,false);
 assert.equal(clicks.length,3);
 console.log("6 save-dialog tests passed (timeout, edit, cancel, invalid name, valid expiry URL, expired URL)");
+
+// Personal settings and cancellation regression test.
+evalJS('personalMode = true; personalPreferences = {auto_download:true, download_delay:12, filename_format:"title_artist"}');
+
+const downloadsBeforeCancel = clicks.length;
+
+open();
+
+evalJS('displayedDownload = activeSave.file');
+get("result").hidden = false;
+
+assert.equal(get("saveFilename").value, "Track - Artist.mp3");
+assert.match(get("saveCountdown").textContent, /12 seconds/);
+
+get("cancelSave").fire("click");
+
+assert.equal(get("result").hidden, true);
+assert.equal(clicks.length, downloadsBeforeCancel);
+assert.equal(get("saveNotice").hidden, false);
+assert.equal(get("saveNotice").classList.contains("download-cancelled"), true);
+
+tick(8000);
+
+assert.equal(get("saveNotice").hidden, true);
+
+console.log("PASS: personal settings and cancellation notification");

@@ -60,6 +60,7 @@ nav{display:flex;justify-content:space-between;gap:15px;margin-top:20px;font-siz
 <button id="linkTelegram" hidden>Link Telegram and get code</button>
 </div>
 <p>Your personal music library is available in the app.</p>
+<p><a id="adminLink" href="/admin" hidden>Administration dashboard</a></p>
 <button id="logout">Sign out</button>
 </section>
 <p id="message" role="status" aria-live="polite"></p>
@@ -82,6 +83,15 @@ async function api(path,body){
 async function refresh(){
   const data=await api("status");
   if(data.user){
+    const profileMode =
+      new URLSearchParams(window.location.search)
+        .get("view") === "profile";
+
+    if (!profileMode) {
+      window.location.replace("/");
+      return;
+    }
+
     el("identity").textContent=data.user.display_name+" · Account #"+data.user.user_id;
     const list=el("identities");list.replaceChildren();
     for(const identity of data.user.identities||[]){
@@ -98,6 +108,7 @@ async function refresh(){
     el("linkEmailButton").disabled=!data.user.link_fresh;
     el("linkTelegram").hidden=!telegram;
     el("linkTelegram").disabled=!data.user.link_fresh;
+    el("adminLink").hidden=data.user.is_admin!==true;
     show("signedIn");return
   }
   el("telegram").disabled=!data.telegram;el("emailButton").disabled=!data.email;
@@ -125,7 +136,12 @@ el("linkEmailForm").onsubmit=e=>{e.preventDefault();start("email",true)};
 el("emailForm").onsubmit=e=>{e.preventDefault();start("email")};
 el("verifyForm").onsubmit=async e=>{
   e.preventDefault();if(busy||!challenge)return;busy=true;el("verifyButton").disabled=true;
-  try{await api("verify",{challenge,code:el("code").value,link:linkMode});const linked=linkMode;challenge=null;linkMode=false;el("code").value="";await refresh();message(linked?"Sign-in methods linked successfully.":"")}
+  try{await api("verify",{challenge,code:el("code").value,link:linkMode});const linked=linkMode;challenge=null;linkMode=false;el("code").value="";if (!linked) {
+    window.location.replace("/");
+    return;
+  }
+  await refresh();
+  message("Sign-in methods linked successfully.");}
   catch(e){message(e.message)}finally{busy=false;el("verifyButton").disabled=false}
 };
 el("back").onclick=()=>{challenge=null;el("code").value="";message("");refresh().catch(e=>message(e.message))};

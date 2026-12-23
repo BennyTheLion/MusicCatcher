@@ -4,6 +4,7 @@ let busy = false;
 let sequence = 0;
 let localSave = false;
 let personalMode = false;
+let personalPreferences = {auto_download:true,download_delay:5,filename_format:"artist_title"};
 let accountId = null;
 const record = $("record");
 const statusText = $("status");
@@ -77,7 +78,9 @@ function clearSaveTimer() {
   saveTimer = null;
 }
 function proposedName(file) {
-  let stem = (file.artist + " - " + file.title).replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
+  const format = personalMode ? personalPreferences.filename_format : "artist_title";
+  const base = format === "title" ? file.title : format === "title_artist" ? file.title + " - " + file.artist : file.artist + " - " + file.title;
+  let stem = String(base || "track").replace(/[\\/:*?"<>|\x00-\x1f\x7f]/g, "_").trim().replace(/[. ]+$/, "");
   stem = [...stem].slice(0, 176).join("");
   while (new TextEncoder().encode(stem + ".mp3").length > 240) stem = [...stem].slice(0,-1).join("");
   return (stem.replace(/[. ]+$/, "") || "track") + ".mp3";
@@ -105,14 +108,17 @@ function openSave(file, browserOnly = false) {
   hideSaveNotice();
   $("confirmSave").disabled = false; $("cancelSave").disabled = false;
   $("saveFilename").disabled = false;
-  $("saveCountdown").textContent = "Automatic save in 5 seconds";
+  const automatic = !personalMode || personalPreferences.auto_download;
+  const delay = personalMode ? personalPreferences.download_delay : 5;
+  $("saveCountdown").textContent = automatic ? "Automatic save in " + delay + " seconds" : "Tap Save MP3 when ready.";
   let resolve;
   const result = new Promise(r => { resolve = r; });
   activeSave = {file, resolve, browserOnly};
   saveDialog.showModal();
   // Focus the button rather than automatically opening the phone keyboard.
   $("confirmSave").focus();
-  const deadline = performance.now() + 5000;
+  if (!automatic) return result;
+  const deadline = performance.now() + delay * 1000;
   saveTimer = setInterval(() => {
     const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
     $("saveCountdown").textContent = "Automatic save in " + seconds + " seconds";
@@ -163,6 +169,7 @@ async function beginSave() {
   const a = link("Download " + name, url);
   a.download = name;
   const notice = $("saveNotice");
+  notice.classList.remove("download-cancelled");
   notice.replaceChildren(document.createTextNode("Download requested: " + name + ". Check your browser's Downloads or Files folder. If it did not start, use the link below."));
   notice.append(a); notice.hidden = false;
   clearTimeout(saveNoticeTimer);
@@ -181,8 +188,32 @@ $("saveFilename").addEventListener("input", () => {
   $("saveCountdown").textContent = "Name changed. Tap Save MP3 when ready.";
 });
 $("saveForm").addEventListener("submit", event => { event.preventDefault(); beginSave(); });
-$("cancelSave").addEventListener("click", () => finishSave(false));
-saveDialog.addEventListener("cancel", event => { event.preventDefault(); if (!activeSave?.saving) finishSave(false); });
+function cancelDownload() {
+  if (!activeSave || activeSave.saving) return;
+
+  const file = activeSave.file;
+  finishSave(false);
+
+  if (!personalMode) return;
+
+  if (displayedDownload === file) {
+    displayedDownload = null;
+    $("result").hidden = true;
+  }
+
+  const notice = $("saveNotice");
+  notice.textContent =
+    "Download cancelled. Your MP3 is still available in My Library until it expires.";
+
+  notice.classList.add("download-cancelled");
+  notice.hidden = false;
+
+  clearTimeout(saveNoticeTimer);
+  saveNoticeTimer = setTimeout(hideSaveNotice, 8000);
+}
+
+$("cancelSave").addEventListener("click", cancelDownload);
+saveDialog.addEventListener("cancel", event => { event.preventDefault(); if (!activeSave?.saving) cancelDownload(); });
 function saveControl(file, label = "Save MP3 to device") {
   const button = document.createElement("button");
   button.className = "download-button";
@@ -354,7 +385,7 @@ function showBotSetup() {
   previewSourceOrder();
   if (!botSetup.open) botSetup.showModal();
 }
-$("botSettings").addEventListener("click", showBotSetup);
+$("botSettings").addEventListener("click", () => personalMode ? showPersonalSettings() : showBotSetup());
 $("setupCancel").addEventListener("click", () => botSetup.close());
 $("setupSave").addEventListener("click", () => {
   botSettings = [];
@@ -604,20 +635,137 @@ $("librarySearch").addEventListener("input",()=>{libraryPage=1;++libraryRequest;
 for(const id of ["librarySource","librarySort","libraryLimit"])$(id).addEventListener("change",()=>{libraryPage=1;loadLibrary();});
 $("libraryPrev").addEventListener("click",()=>{libraryPage=Math.max(1,libraryPage-1);loadLibrary();});
 $("libraryNext").addEventListener("click",()=>{libraryPage++;loadLibrary();});
-loadLibrary();
+// Initial library load follows account preference initialization.
 
+// Unified LTR account menu. Server authorization remains the source of truth.
+function updateUserMenu(user) {
+  const active = !!user;
+  const name = active ? String(user.display_name || "Account").trim() || "Account" : "Menu";
+  const words = name.split(/\s+/);
+  const initials = active
+    ? (words.length > 1 ? Array.from(words[0])[0] + Array.from(words[words.length - 1])[0]
+                       : Array.from(words[0]).slice(0, 2).join("")).toUpperCase()
+    : "MC";
+  $("menuAvatar").textContent = initials;
+  $("menuAvatarLarge").textContent = initials;
+  $("menuShortName").textContent = words[0];
+  $("menuFullName").textContent = name;
+  $("menuIdentity").hidden = !active;
+  $("accountPilotLink").hidden = !active;
+  $("menuSignOutGroup").hidden = !active;
+  $("signOut").hidden = !active;
+  const administrator = active && user.is_admin === true;
+  $("menuAdminGroup").hidden = !administrator;
+  $("menuAccountRole").textContent = administrator ? "Administrator" : "Account";
+  $("userMenuToggle").setAttribute("aria-label", active ? name + " – navigation menu" : "Open navigation menu");
+}
+const userMenu = $("userMenu");
+function closeUserMenu(focusToggle = false) {
+  if (!userMenu.open) return;
+  userMenu.open = false;
+  if (focusToggle) $("userMenuToggle").focus({preventScroll:true});
+}
+document.addEventListener("pointerdown", event => {
+  if (!userMenu.contains(event.target)) closeUserMenu();
+});
+document.addEventListener("focusin", event => {
+  if (!userMenu.contains(event.target)) closeUserMenu();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && userMenu.open) {
+    event.preventDefault();
+    closeUserMenu(true);
+  }
+});
+userMenu.addEventListener("click", event => {
+  if (event.target.closest(".user-menu-panel a, .user-menu-panel button")) closeUserMenu(true);
+}, true);
+
+const personalSettingsDialog = $("personalSettings");
+let preferenceSaving = false;
+let preferenceUser = null;
+function preferenceMessage(message) {
+  $("preferenceNotice").textContent = message;
+  $("preferenceNotice").hidden = !message;
+}
+function applyPersonalPreferences(prefs) {
+  if (!prefs || typeof prefs.auto_download !== "boolean" ||
+      !Number.isInteger(prefs.download_delay) || prefs.download_delay < 3 || prefs.download_delay > 30 ||
+      !["artist_title","title_artist","title"].includes(prefs.filename_format)) throw Error("Invalid account settings");
+  personalPreferences = {...prefs};
+  $("autoSave").checked = prefs.auto_download;
+  $("autoSaveLabel").textContent = "Save available MP3 automatically after " + prefs.download_delay + " seconds";
+}
+function preferenceControls(disabled) {
+  preferenceSaving = disabled;
+  $("autoSave").disabled = disabled;
+  $("botSettings").disabled = disabled;
+  $("personalSettingsSave").disabled = disabled;
+  $("personalSettingsCancel").disabled = disabled;
+  $("prefAuto").disabled = disabled;
+  $("prefDelay").disabled = disabled || !$("prefAuto").checked;
+  $("prefFilename").disabled = disabled;
+}
+async function savePersonalPreferences(changes) {
+  const prefs = await api("/api/preferences", {
+    method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(changes)
+  });
+  applyPersonalPreferences(prefs);
+}
+async function showPersonalSettings() {
+  if (preferenceSaving || personalSettingsDialog.open) return;
+  preferenceControls(true);
+  preferenceMessage("");
+  try {
+    applyPersonalPreferences(await api("/api/preferences"));
+    $("prefAuto").checked = personalPreferences.auto_download;
+    $("prefDelay").value = personalPreferences.download_delay;
+    $("prefFilename").value = personalPreferences.filename_format;
+    $("prefTelegram").textContent = preferenceUser?.methods?.includes("telegram") ? "Connected" : "Not linked";
+    $("personalSettingsStatus").textContent = "";
+    personalSettingsDialog.showModal();
+  } catch (error) { preferenceMessage(error.message); }
+  finally { preferenceControls(false); }
+}
+$("prefAuto").addEventListener("change", () => { $("prefDelay").disabled = !$("prefAuto").checked; });
+$("personalSettingsCancel").addEventListener("click", () => personalSettingsDialog.close());
+personalSettingsDialog.addEventListener("cancel", event => { if (preferenceSaving) event.preventDefault(); });
+$("personalSettingsForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (preferenceSaving) return;
+  const changes = {auto_download:$("prefAuto").checked,download_delay:Number($("prefDelay").value),filename_format:$("prefFilename").value};
+  preferenceControls(true);
+  $("personalSettingsStatus").textContent = "Saving settings…";
+  try {
+    await savePersonalPreferences(changes);
+    personalSettingsDialog.close();
+    preferenceMessage("");
+  } catch (error) { $("personalSettingsStatus").textContent = error.message; }
+  finally { preferenceControls(false); }
+});
+$("autoSave").addEventListener("change", async () => {
+  if (!personalMode || preferenceSaving) return;
+  const value = $("autoSave").checked;
+  preferenceControls(true);
+  preferenceMessage("");
+  try { await savePersonalPreferences({auto_download:value}); }
+  catch (error) {
+    $("autoSave").checked = personalPreferences.auto_download;
+    preferenceMessage("Could not save preference: " + error.message);
+  } finally { preferenceControls(false); }
+});
+setBusy(true);
+preferenceControls(true);
 api("/api/mode").then(mode => {
   personalMode=!!mode.account_pilot;
   accountId=mode.user?.user_id||null;
-  if ($("accountPilotLink")) {
-    $("accountPilotLink").hidden=!personalMode;
-    if(personalMode && mode.user) $("accountPilotLink").textContent=mode.user.display_name+" · My account";
-  }
-  $("signOut").hidden=!personalMode;
+  updateUserMenu(personalMode ? mode.user : null);
+  preferenceUser = personalMode ? mode.user : null;
+  if (personalMode) applyPersonalPreferences(mode.preferences);
   $("cacheNotice").hidden=!personalMode;
   if(personalMode) $("cacheNotice").textContent="New MP3 files and download links expire after "+mode.cache_ttl_hours+
     " hours.";
-  telegramAvailable = !!mode.telegram;
+  telegramAvailable = !personalMode && !!mode.telegram;
   $("botPermission").hidden = !telegramAvailable;
   const messages = {
     ready:"Telegram is available. Select the services you authorize.",
@@ -629,8 +777,12 @@ api("/api/mode").then(mode => {
   $("telegramStatus").textContent = messages[mode.telegram_status] || (telegramAvailable ? messages.ready : messages.disabled);
   localSave = !!mode.local_save;
   refreshBotPermission();
-  if (mode.telegram && botSettings === null) showBotSetup();
+  if (!personalMode && mode.telegram && botSettings === null) showBotSetup();
+  preferenceControls(false);
+  setBusy(false);
+  loadLibrary();
 }).catch(() => {
+  preferenceMessage("Could not load account settings. Refresh the page to try again.");
   $("telegramStatus").textContent = "Could not check availability. Telegram downloads are disabled until the page reconnects.";
 });
 
@@ -646,6 +798,15 @@ document.addEventListener("visibilitychange",async()=>{
   try{
     const status=await api("/api/accounts/status");
     if(!status.user||status.user.user_id!==accountId) location.replace("/account");
-    else loadLibrary();
+    else {
+      updateUserMenu(status.user);
+      preferenceUser = status.user;
+      if (!preferenceSaving && !personalSettingsDialog.open && !busy) {
+        preferenceControls(true);
+        try { applyPersonalPreferences(await api("/api/preferences")); }
+        finally { preferenceControls(false); }
+      }
+      loadLibrary();
+    }
   }catch(e){$("libraryStatus").textContent=e.message}
 });

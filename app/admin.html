@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration | MusicCatcher</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#12151e;color:#f4f5fb;--panel:#1b222e;--line:#343b4b;--muted:#aab5ca;--accent:#a99aff}
+*{box-sizing:border-box}body{margin:0}main{width:min(1120px,100%);margin:auto;padding:24px 20px 60px}header{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:26px}.brand{display:flex;align-items:center;gap:10px;font-weight:700}.mark{background:#735bdf;border-radius:10px;padding:8px 12px;font-size:20px}.nav{display:flex;gap:18px}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(24px,4vw,36px);margin:0 0 24px}h2{font-size:18px;margin:0 0 18px}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}.card,section{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px}.metric{font-size:28px;color:var(--accent);font-weight:700;margin:0 0 6px;overflow-wrap:anywhere}.label,.muted{font-size:13px;color:var(--muted);line-height:1.5}.columns{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}.form-row{display:flex;align-items:end;gap:12px;flex-wrap:wrap}.form-row label{display:flex;flex-direction:column;gap:8px;font-size:14px;flex:1;min-width:120px}input,button{font:inherit;min-height:44px;border-radius:9px;border:1px solid #495268;padding:10px 14px}input{width:100%;background:#121822;color:white}button{background:#765fe0;color:white;font-weight:650;cursor:pointer}button:disabled{opacity:.45;cursor:default}.secondary{background:#282f3d}.services{display:grid;gap:12px}.service{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:8px 0}.service:last-child{border:0}.state{color:#70dbab;font-size:13px}.state.off{color:#fbb56a}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th,td{padding:13px 9px;border-bottom:1px solid var(--line);vertical-align:middle}th{font-size:12px;color:var(--muted);white-space:nowrap}td{overflow-wrap:anywhere}.identity{font-weight:600;max-width:220px}.small{font-size:12px;color:var(--muted);margin-top:4px}.role{display:inline-block;background:#39324f;color:#cabbff;font-size:11px;padding:4px 7px;border-radius:6px}.list-header,.pager{display:flex;align-items:center;justify-content:space-between;gap:12px}.pager{margin-top:18px;justify-content:flex-end}.pager button{min-width:56px}.error{color:#ffb08a}.success{color:#70dbab}#status{min-height:22px;margin:12px 0 0}[hidden]{display:none!important}@media(max-width:700px){main{padding:16px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{font-size:24px}.columns{grid-template-columns:1fr}.card,section{padding:16px}table{min-width:650px}}
+</style>
+</head>
+<body><main>
+<header><div class="brand"><span class="mark" aria-hidden="true">♫</span>MusicCatcher</div><nav class="nav"><a href="/account?view=profile">My account</a><a href="/">Back to app</a></nav></header>
+<h1>Administration</h1>
+<p id="loading" role="status">Loading dashboard…</p>
+<div id="content" hidden>
+<div class="metrics">
+<div class="card"><p class="metric" id="totalUsers">—</p><div class="label">Accounts</div></div>
+<div class="card"><p class="metric" id="activeUsers">—</p><div class="label">Accounts with active sessions</div></div>
+<div class="card"><p class="metric" id="totalTracks">—</p><div class="label">Saved track history</div></div>
+<div class="card"><p class="metric" id="storage">—</p><div class="label" id="fileCount">Cached MP3 files</div></div>
+</div>
+<div class="columns">
+<section>
+<h2>Cache configuration</h2>
+<form id="policy"><div class="form-row"><label for="hours">File and link availability (hours)<input type="number" id="hours" min="1" max="720" step="1" required></label><button id="save">Save</button></div></form>
+<p class="muted">Applies only to newly saved MP3 files. Existing files keep their original expiry. Track history remains after expiry.</p>
+<p id="policySource" class="muted"></p><p id="status" role="status" aria-live="polite"></p>
+</section>
+<section><h2>Services</h2><div id="services" class="services"></div><p class="muted">Telegram and SMTP indicate configuration only, not a live delivery test.</p></section>
+</div>
+<section>
+<div class="list-header"><h2>Users</h2><button class="secondary" id="refresh" type="button">Refresh</button></div>
+<div class="table-wrap"><table><thead><tr><th>Account</th><th>Role</th><th>Created</th><th>Session</th><th>History</th><th>Files</th><th>MP3 storage</th></tr></thead><tbody id="users"></tbody></table></div>
+<div class="pager"><button id="prev" class="secondary" type="button">Prev</button><span id="page" class="muted"></span><button id="next" class="secondary" type="button">Next</button></div>
+</section>
+</div>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+let page=1,limit=25,busy=false;
+const number=n=>Number(n).toLocaleString();
+const bytes=n=>n>=1073741824?(n/1073741824).toFixed(2)+" GiB":(n/1048576).toFixed(1)+" MiB";
+const date=v=>v?new Date(v).toLocaleString():"—";
+function node(tag,text,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e}
+async function api(path,body){
+  const opts={cache:"no-store",credentials:"same-origin"};
+  if(body!==undefined){opts.method="PUT";opts.headers={"Content-Type":"application/json","X-MusicCatcher-App":"1"};opts.body=JSON.stringify(body)}
+  const response=await fetch("/api/admin/"+path,opts);
+  if(!response.ok){
+    if(response.status===401||response.status===403){el("content").hidden=true;el("loading").hidden=false;el("loading").textContent="Administrator sign-in required."}
+    let detail;try{detail=(await response.json()).detail}catch{}
+    throw Error(typeof detail==="string"?detail:"Request failed ("+response.status+")");
+  }
+  return response.json();
+}
+function render(data){
+  const s=data.summary;el("totalUsers").textContent=number(s.users);el("activeUsers").textContent=number(s.signed_in_users);
+  el("totalTracks").textContent=number(s.history_tracks);el("storage").textContent=bytes(s.bytes);
+  el("fileCount").textContent=number(s.files)+" cached MP3 files";
+  el("hours").value=data.settings.cache_ttl_hours;
+  el("policySource").textContent=data.settings.source==="database"?"Last changed: "+date(data.settings.updated_at):"Using server default until saved here.";
+  const names={postgresql:"PostgreSQL",telegram:"Telegram sign-in bot",smtp:"SMTP email"};
+  el("services").replaceChildren(...Object.entries(data.services).map(([key,value])=>{
+    const row=node("div","","service");row.append(node("span",names[key]||key),node("span",value,value==="not configured"?"state off":"state"));return row;
+  }));
+  const rows=data.users.map(u=>{
+    const row=node("tr",""),identity=node("td","");
+    identity.append(node("div",u.display_name,"identity"),node("div","#"+u.id+" · "+u.methods.join(", "),"small"));
+    const role=node("td","");role.append(node("span",u.is_admin?"Administrator":"User","role"));
+    row.append(identity,role,node("td",date(u.created_at)),node("td",u.signed_in?"Active":"—"),node("td",number(u.history_tracks)),node("td",number(u.files)),node("td",bytes(u.bytes)));
+    return row;
+  });
+  el("users").replaceChildren(...rows);
+  const pages=Math.max(1,Math.ceil(s.users/limit));
+  el("page").textContent=page+" / "+pages;el("prev").disabled=page<=1;el("next").disabled=page>=pages;
+  el("loading").hidden=true;el("content").hidden=false;
+}
+async function refresh(){
+  if(busy)return;busy=true;el("refresh").disabled=true;el("save").disabled=true;
+  try{render(await api("dashboard?page="+page+"&limit="+limit))}
+  catch(e){el("loading").hidden=false;el("loading").textContent=e.message}
+  finally{busy=false;el("refresh").disabled=false;el("save").disabled=false}
+}
+el("policy").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;busy=true;el("save").disabled=true;
+  const status=el("status");status.className="";status.textContent="Saving…";
+  try{await api("settings/cache",{cache_ttl_hours:Number(el("hours").value)});status.className="success";status.textContent="Saved. New MP3 files use this duration."}
+  catch(e){status.className="error";status.textContent=e.message;return}
+  finally{busy=false;el("save").disabled=false}
+  await refresh();
+};
+el("refresh").onclick=refresh;el("prev").onclick=()=>{if(!busy&&page>1){page--;refresh()}};el("next").onclick=()=>{if(!busy){page++;refresh()}};
+refresh();
+</script>
+</body></html>
