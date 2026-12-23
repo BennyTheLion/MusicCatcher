@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in | MusicCatcher</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#12151e;color:#f3f4fa}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:22px}
+main{width:min(100%,440px);background:#1b222e;border:1px solid #343b4a;border-radius:24px;padding:28px}
+header{text-align:center;margin-bottom:26px}h1{margin:12px 0 4px;font-size:28px}h2{font-size:20px;margin:0 0 15px}
+.mark{display:inline-grid;place-items:center;font-size:28px;width:54px;height:54px;border-radius:16px;background:#7560df}
+p{color:#bac2d4;line-height:1.5;font-size:14px}label{display:block;font-size:14px;margin:12px 0 6px}
+button,input,a.action{font:inherit;border-radius:10px;padding:12px;width:100%;border:1px solid #475062;min-height:46px}
+input{background:#111620;color:#fff}button,a.action{cursor:pointer;color:white;background:#7560df;font-weight:650;text-align:center;text-decoration:none;display:block}
+#telegram,#botLink{background:#147da8}button:disabled{opacity:.55;cursor:not-allowed}
+hr{border:0;border-top:1px solid #3e4555;margin:22px 0}a{color:#c6b9ff}
+[hidden]{display:none!important}#message{min-height:20px;overflow-wrap:anywhere}
+nav{display:flex;justify-content:space-between;gap:15px;margin-top:20px;font-size:13px}
+.note{font-size:12px;color:#aeb8cd}#code{letter-spacing:.35em;font-size:22px}
+</style>
+</head>
+<body><main>
+<header><span class="mark" aria-hidden="true">♫</span><h1>MusicCatcher</h1><p>Identify. Discover. Collect.</p></header>
+<section id="options" hidden>
+<h2>Sign in or create an account</h2>
+<button id="telegram" disabled>Continue with Telegram</button>
+<p id="telegramNote">Checking Telegram availability…</p>
+<hr>
+<form id="emailForm">
+<label for="email">Email address</label>
+<input id="email" type="email" autocomplete="email" maxlength="254" required placeholder="name@example.com">
+<button id="emailButton" disabled style="margin-top:10px">Send verification code</button>
+</form>
+<p id="emailNote"></p>
+</section>
+<section id="verification" hidden>
+<h2>Enter verification code</h2>
+<a class="action" id="botLink" target="_blank" rel="noopener noreferrer" hidden>Open MusicCatcher on Telegram</a>
+<p id="instructions"></p>
+<form id="verifyForm">
+<label for="code">6-digit code</label>
+<input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+<button id="verifyButton" style="margin-top:10px">Verify and sign in</button>
+</form>
+<button id="back" style="background:transparent;margin-top:10px">Choose another method</button>
+</section>
+<section id="signedIn" hidden>
+<h2>You're signed in</h2><p id="identity"></p>
+<h2 style="margin-top:22px">Sign-in methods</h2>
+<ul id="identities" style="padding-inline-start:20px;color:#bac2d4;overflow-wrap:anywhere"></ul>
+<div id="linkPanel" hidden>
+<p>Connect the other sign-in method to this account. If it already has a separate pilot account, that empty account will be merged into this one. Only link an identity you own.</p>
+<p id="linkFreshNote" hidden>For your security, sign out and sign in again before linking.</p>
+<form id="linkEmailForm" hidden>
+<label for="linkEmail">Email to link</label>
+<input id="linkEmail" type="email" autocomplete="email" maxlength="254" required placeholder="name@example.com">
+<button id="linkEmailButton" style="margin-top:10px">Link email and send code</button>
+</form>
+<button id="linkTelegram" hidden>Link Telegram and get code</button>
+</div>
+<p>Personal music libraries will be added in the next development phase.</p>
+<button id="logout">Sign out</button>
+</section>
+<p id="message" role="status" aria-live="polite"></p>
+<p class="note">Development account pilot. The existing app still uses its separate administrator login. No music library access is granted by this pilot.</p>
+<nav><a href="/">Back to app</a><a href="/features.html">Features &amp; Help</a></nav>
+</main>
+<script>
+"use strict";
+const el=id=>document.getElementById(id);
+let challenge=null,busy=false,linkMode=false;
+function show(id){for(const part of ["options","verification","signedIn"])el(part).hidden=part!==id}
+function message(value){el("message").textContent=value}
+async function api(path,body){
+  const opts={cache:"no-store",credentials:"same-origin"};
+  if(body!==undefined){opts.method="POST";opts.headers={"Content-Type":"application/json","X-MusicCatcher-Account":"1"};opts.body=JSON.stringify(body)}
+  const r=await fetch("/api/accounts/"+path,opts);
+  if(!r.ok){let error;try{error=(await r.json()).detail}catch{}throw Error(typeof error==="string"?error:"Request failed. Try again.")}
+  return r.json();
+}
+async function refresh(){
+  const data=await api("status");
+  if(data.user){
+    el("identity").textContent=data.user.display_name+" · Account #"+data.user.user_id;
+    const list=el("identities");list.replaceChildren();
+    for(const identity of data.user.identities||[]){
+      const li=document.createElement("li");
+      li.textContent=(identity.method==="telegram"?"Telegram: ":"Email: ")+identity.display_name;
+      list.append(li);
+    }
+    const methods=data.user.methods||[data.user.method];
+    const email=data.email&&!methods.includes("email");
+    const telegram=data.telegram&&!methods.includes("telegram");
+    el("linkPanel").hidden=!email&&!telegram;
+    el("linkFreshNote").hidden=!!data.user.link_fresh;
+    el("linkEmailForm").hidden=!email;
+    el("linkEmailButton").disabled=!data.user.link_fresh;
+    el("linkTelegram").hidden=!telegram;
+    el("linkTelegram").disabled=!data.user.link_fresh;
+    show("signedIn");return
+  }
+  el("telegram").disabled=!data.telegram;el("emailButton").disabled=!data.email;
+  el("telegramNote").textContent=data.telegram?"Receive a private sign-in code from our official bot.":"Telegram is not configured.";
+  el("emailNote").textContent=data.email?"Receive a one-time code by email.":"Email sign-in is not configured yet.";
+  show("options");
+}
+async function start(method,link=false){
+  if(busy)return;busy=true;message("Requesting code…");
+  try{
+    const data=await api("start",{method,link,email:method==="email"?el(link?"linkEmail":"email").value:""});
+    linkMode=link;
+    el("verifyButton").textContent=link?"Verify and link account":"Verify and sign in";
+    el("back").textContent=link?"Cancel linking":"Choose another method";
+    challenge=data.challenge;el("code").value="";
+    el("botLink").hidden=!data.bot_url;
+    if(data.bot_url)el("botLink").href=data.bot_url;
+    el("instructions").textContent=method==="telegram"?"Open the bot, press Start and enter the code it sends here. Never share your code.":"Check your email for the code.";
+    show("verification");message("");
+  }catch(e){message(e.message)}finally{busy=false}
+}
+el("telegram").onclick=()=>start("telegram");
+el("linkTelegram").onclick=()=>start("telegram",true);
+el("linkEmailForm").onsubmit=e=>{e.preventDefault();start("email",true)};
+el("emailForm").onsubmit=e=>{e.preventDefault();start("email")};
+el("verifyForm").onsubmit=async e=>{
+  e.preventDefault();if(busy||!challenge)return;busy=true;el("verifyButton").disabled=true;
+  try{await api("verify",{challenge,code:el("code").value,link:linkMode});const linked=linkMode;challenge=null;linkMode=false;el("code").value="";await refresh();message(linked?"Sign-in methods linked successfully.":"")}
+  catch(e){message(e.message)}finally{busy=false;el("verifyButton").disabled=false}
+};
+el("back").onclick=()=>{challenge=null;el("code").value="";message("");refresh().catch(e=>message(e.message))};
+el("logout").onclick=async()=>{try{await api("logout",{});await refresh();message("Signed out.")}catch(e){message(e.message)}};
+refresh().catch(e=>message(e.message));
+</script>
+</body></html>
